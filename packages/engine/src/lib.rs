@@ -11,17 +11,22 @@
 
 mod error;
 pub mod format;
+pub mod oauth;
 mod packages;
 mod session;
 mod upload;
 
 pub use error::EngineError;
+pub use oauth::{
+    BrowserLogin, PendingBrowserLogin, begin_browser_login, open_browser, save_browser_login,
+};
 pub use packages::{
     FileProgress, PackageRef, download_package, newest_active, open_package, pop, resolve_package,
 };
 pub use session::{
-    LoginOutcome, Session, SsClient, client_for, ensure_device, login_with_api_key,
-    login_with_password, remove_profile, save_login,
+    LoginOutcome, Session, SsClient, UnlockOutcome, add_api_key, client_for, ensure_device,
+    login_with_api_key, login_with_password, remove_profile, save_login, sign_out,
+    unlock_with_password,
 };
 pub use upload::{PreparedUpload, prepare_upload};
 

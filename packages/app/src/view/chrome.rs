@@ -9,6 +9,7 @@ use sendsafely_tui_theme::{Tone, color};
 use crate::state::{App, MessageState, Tab};
 use crate::ui;
 
+#[allow(clippy::too_many_lines)] // one top-to-bottom layout reads best in one place
 pub fn header(app: &App, cx: &mut PaintCx<'_, '_>, area: Rect) {
     let theme = app.theme;
     let raised = color(theme.raised);
@@ -57,6 +58,15 @@ pub fn header(app: &App, cx: &mut PaintCx<'_, '_>, area: Rect) {
                 theme.tone_text(Tone::Warning).bg(raised),
             ));
         }
+        right.push(Span::styled(
+            if session.is_oauth() {
+                "OAuth"
+            } else {
+                "API key"
+            },
+            theme.muted().bg(raised).add_modifier(Modifier::ITALIC),
+        ));
+        right.push(Span::styled("  ", Style::new().bg(raised)));
         let host = session.host().trim_start_matches("https://");
         right.push(Span::styled(
             session.profile_name.clone(),

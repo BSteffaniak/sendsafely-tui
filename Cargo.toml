@@ -58,12 +58,14 @@ serde_json = { version = "1.0.154", default-features = false, features = [
 ] }
 tempfile = { version = "3.27.0", default-features = false }
 thiserror = { version = "2.0.21", default-features = false, features = ["std"] }
+time = { version = "0.3.55", default-features = false, features = ["std"] }
 toml = { version = "1.2.3", default-features = false, features = [
     "parse",
     "serde",
     "display",
     "std",
 ] }
+url = { version = "2.5.9", default-features = false, features = ["std"] }
 zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 

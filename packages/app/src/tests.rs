@@ -167,6 +167,52 @@ fn tiny_terminals_degrade_gracefully() {
     assert!(screen(&mut app, 30, 8).contains("40×12"));
 }
 
+#[test]
+fn login_defaults_to_browser_and_switches_methods() {
+    let mut app = App::new(Config::default(), None, None);
+    let text = screen(&mut app, 100, 32);
+    assert!(text.contains("Browser (recommended)"), "{text}");
+    assert!(
+        !text.contains("API secret"),
+        "browser sign-in asks for no secrets"
+    );
+    let _ = app.on_event(&key(KeyCode::Right));
+    assert_eq!(
+        app.login.as_ref().unwrap().method,
+        crate::state::LoginMethod::ApiKey
+    );
+    assert!(screen(&mut app, 100, 32).contains("API secret"));
+}
+
+#[test]
+fn browser_wait_screen_shows_url() {
+    let mut app = App::new(Config::default(), None, None);
+    let form = app.login.as_mut().unwrap();
+    form.busy = true;
+    form.browser_url = Some("https://oauth.sendsafely.com/oauth/authorize?client_id=x".into());
+    let text = screen(&mut app, 100, 32);
+    assert!(text.contains("Finish signing in in your browser"), "{text}");
+    assert!(text.contains("oauth.sendsafely.com"));
+    let _ = app.on_event(&key(KeyCode::Escape));
+    assert!(!app.login.as_ref().unwrap().busy);
+}
+
+#[test]
+fn unlock_dialog_renders_and_switches_to_paste() {
+    let mut app = main_app();
+    app.modal = Some(Modal::Unlock(Box::new(crate::state::UnlockState::new(
+        "me@acme.test".into(),
+    ))));
+    let text = screen(&mut app, 120, 34);
+    assert!(text.contains("Unlock trusted-device features"), "{text}");
+    assert!(text.contains("me@acme.test"));
+    // Without a session, keys are ignored; the dialog itself must render both modes.
+    if let Some(Modal::Unlock(state)) = app.modal.as_mut() {
+        state.step = crate::state::UnlockStep::Paste;
+    }
+    assert!(screen(&mut app, 120, 34).contains("API secret"));
+}
+
 /// `cargo test -p sendsafely_tui_app preview -- --ignored --nocapture`
 /// prints frames for eyeballing layout changes.
 #[test]

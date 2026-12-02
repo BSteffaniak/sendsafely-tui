@@ -3559,6 +3559,7 @@ dependencies = [
  "sendsafely_client",
  "sendsafely_crypto",
  "sendsafely_models",
+ "sendsafely_oauth",
  "sendsafely_protocol",
  "sendsafely_transport",
 ]
@@ -3571,6 +3572,7 @@ dependencies = [
  "log",
  "sendsafely_crypto",
  "sendsafely_models",
+ "sendsafely_oauth",
  "sendsafely_protocol",
  "sendsafely_transport",
  "serde_json",
@@ -3603,6 +3605,23 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "zeroize",
+]
+
+[[package]]
+name = "sendsafely_oauth"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "rand",
+ "sendsafely_protocol",
+ "sendsafely_transport",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "time",
+ "url",
  "zeroize",
 ]
 
@@ -3694,9 +3713,13 @@ dependencies = [
  "sendsafely",
  "sendsafely_tui_config",
  "sendsafely_tui_secrets",
+ "serde_json",
  "switchy_async",
  "tempfile",
  "thiserror 2.0.21",
+ "time",
+ "url",
+ "zeroize",
  "zip",
 ]
 

@@ -8,7 +8,8 @@ TUI kit.
 - **Beautiful TUI**: Inbox / Sent / Workspaces / Archive / Transfers tabs, a docked detail panel with decrypted messages, gradient-accented themes (`vault`, `midnight`, `aurora`, `paper`), a command palette, toasts, and live transfer cards with throughput sparklines.
 - **Compose wizard**: pick files with fish-style path completion, or drag and drop them (folders are zipped). Add recipient chips, write a message, set the lifetime, and send. The link appears with one-key copy.
 - **Paste a link anywhere** to open that package.
-- **Trusted device**: on first sign-in this machine registers an RSA key, so packages sent to you (or by you) can be opened without the link.
+- **Browser sign-in**: `ssafe login` (or the TUI's first screen) opens SendSafely's OAuth page. Tokens refresh themselves and rotate safely. API key and password sign-in remain available.
+- **Trusted device**: on first sign-in this machine registers an RSA key, so packages sent to you (or by you) can be opened without the link. SendSafely does not yet accept device keys over OAuth. ssafe tries anyway, and if the server refuses, it offers a one-time unlock: your password (+ SMS code) mints an API key that is stored alongside the OAuth tokens. Or run `ssafe login --add-api-key` later.
 - **Secrets stay secret**: API credentials and the device key live in the OS keychain or an sshenv vault, never in the config file.
 - **Scriptable**: `ssafe send`, `get`, `pop`, `ls --json`, and more. Decoration goes to stderr and links/JSON go to stdout.
 
@@ -21,8 +22,10 @@ cargo install --path packages/ssafe
 ## Usage
 
 ```sh
-ssafe login                         # API key + secret (or: ssafe login --password)
-ssafe                               # open the TUI
+ssafe login                         # sign in with your browser (OAuth, SSO-friendly)
+ssafe login --no-browser            # over SSH: open the URL anywhere, paste the redirect back
+ssafe login --method api-key        # or: --method password (email + password + SMS code)
+ssafe                               # open the TUI (first run shows the same sign-in)
 
 ssafe send report.pdf ./designs -t cfo@example.com -m "Q3 numbers" --life 7
 ssafe send notes.txt                # no recipient → yourself (self-drop)

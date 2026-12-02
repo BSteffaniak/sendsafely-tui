@@ -18,7 +18,8 @@ use crate::field::{FieldOutcome, TextField};
 use crate::msg::Msg;
 use crate::state::{
     Action, App, ComposeFile, ComposeState, ComposeStep, Confirm, DetailState, Direction,
-    LoginField, MessageState, Modal, Tab, Transfer, TransferStatus,
+    LoginField, LoginMethod, MessageState, Modal, Tab, Transfer, TransferStatus, UnlockState,
+    UnlockStep,
 };
 use crate::tasks::{self, Outgoing};
 
@@ -150,6 +151,13 @@ impl App {
                 }
             },
             Msg::LoggedIn(result) => self.logged_in(result),
+            Msg::DeviceNeedsApiKey => {
+                self.registering_device = false;
+                self.open_unlock()
+            }
+            Msg::BrowserLoginStarted(result) => self.browser_started(result),
+            Msg::BrowserLoggedIn(result) => self.browser_logged_in(result),
+            Msg::Unlock(result) => self.unlock_result(result),
             Msg::DeviceRegistered(result) => {
                 self.registering_device = false;
                 match result {
@@ -363,7 +371,7 @@ impl App {
                 &info.api_key,
                 &info.api_secret,
             )?;
-            Session::open(&self.config, Some(&info.name), store.as_ref())
+            Session::open(&self.config, Some(&info.name), store)
         })();
         match saved {
             Ok(session) => {
@@ -702,6 +710,21 @@ impl App {
                 }
                 None => Update::none(),
             },
+            Action::UnlockDevice => match &self.session {
+                Some(s) if s.is_oauth() && s.hmac.is_none() => self.open_unlock(),
+                Some(s) if s.is_oauth() => {
+                    self.toast(
+                        Tone::Info,
+                        "An API key is already stored for device features",
+                    );
+                    Update::redraw()
+                }
+                Some(_) => {
+                    self.toast(Tone::Info, "API-key sign-in already has every feature");
+                    Update::redraw()
+                }
+                None => Update::none(),
+            },
             Action::Help => {
                 self.modal = Some(Modal::Help);
                 Update::redraw()
@@ -798,7 +821,7 @@ impl App {
                     KeyCode::Escape => self.modal = None,
                     KeyCode::Up => *selected = selected.saturating_sub(1),
                     KeyCode::Down => {
-                        *selected = (*selected + 1).min(matches.len().saturating_sub(1))
+                        *selected = (*selected + 1).min(matches.len().saturating_sub(1));
                     }
                     KeyCode::Enter => {
                         let action = matches.get(*selected).copied();
@@ -859,6 +882,7 @@ impl App {
                 _ => {}
             },
             Modal::Compose(_) => return Some(self.on_compose_key(key)),
+            Modal::Unlock(_) => return Some(self.on_unlock_key(key)),
         }
         Some(Update::redraw())
     }
@@ -1023,20 +1047,36 @@ impl App {
             return Update::none();
         };
         if form.busy {
-            return Update::none();
+            // Waiting on the browser: Esc gives up (a late result is ignored).
+            if key.key == KeyCode::Escape {
+                form.busy = false;
+                form.browser_url = None;
+                form.error = Some("Browser sign-in cancelled".into());
+                return Update::redraw();
+            }
+            if key.key == KeyCode::Char('c')
+                && let Some(url) = &form.browser_url
+            {
+                let _ = bmux_clipboard::copy_text(url);
+            }
+            return Update::redraw();
         }
         form.error = None;
-        let index = LoginField::ALL
-            .iter()
-            .position(|f| *f == form.focus)
-            .unwrap_or(0);
+        let fields = LoginField::for_method(form.method);
+        let index = fields.iter().position(|f| *f == form.focus).unwrap_or(0);
+        let last = index + 1 == fields.len();
         match key.key {
             KeyCode::Tab | KeyCode::Down if !key.modifiers.shift => {
-                form.focus = LoginField::ALL[(index + 1) % LoginField::ALL.len()];
+                form.focus = fields[(index + 1) % fields.len()];
             }
             KeyCode::Tab | KeyCode::Up => {
-                form.focus =
-                    LoginField::ALL[(index + LoginField::ALL.len() - 1) % LoginField::ALL.len()];
+                form.focus = fields[(index + fields.len() - 1) % fields.len()];
+            }
+            KeyCode::Left | KeyCode::Right | KeyCode::Space if form.focus == LoginField::Method => {
+                form.method = match form.method {
+                    LoginMethod::Browser => LoginMethod::ApiKey,
+                    LoginMethod::ApiKey => LoginMethod::Browser,
+                };
             }
             KeyCode::Left | KeyCode::Right | KeyCode::Space if form.focus == LoginField::Store => {
                 let i = SecretBackend::ALL
@@ -1046,24 +1086,32 @@ impl App {
                 let n = SecretBackend::ALL.len() - 1; // Env is read-only; cycle keychain/vault
                 form.store = SecretBackend::ALL[(i + 1) % n];
             }
-            KeyCode::Enter if form.focus != LoginField::Store => {
-                form.focus = LoginField::ALL[(index + 1) % LoginField::ALL.len()];
+            KeyCode::Enter if form.method == LoginMethod::ApiKey && !last => {
+                form.focus = fields[index + 1];
             }
             KeyCode::Enter => {
-                let host = form.host.value().trim().to_owned();
-                let key_text = form.api_key.value().trim().to_owned();
-                let secret = form.api_secret.value().trim().to_owned();
+                let host = form.host.value().trim().trim_end_matches('/').to_owned();
                 let name = Some(form.profile.value().trim())
                     .filter(|n| !n.is_empty())
                     .unwrap_or("default")
                     .to_owned();
-                if host.is_empty() || key_text.is_empty() || secret.is_empty() {
-                    form.error = Some("Host, API key, and API secret are required".into());
+                if host.is_empty() {
+                    form.error = Some("Enter your SendSafely host".into());
+                    return Update::redraw();
+                }
+                let mut profile = Profile::new(host);
+                profile.secret_store = form.store;
+                if form.method == LoginMethod::Browser {
+                    form.busy = true;
+                    return Update::redraw().with_command(tasks::begin_browser(name, profile));
+                }
+                let key_text = form.api_key.value().trim().to_owned();
+                let secret = form.api_secret.value().trim().to_owned();
+                if key_text.is_empty() || secret.is_empty() {
+                    form.error = Some("API key and API secret are required".into());
                     return Update::redraw();
                 }
                 form.busy = true;
-                let mut profile = Profile::new(host);
-                profile.secret_store = form.store;
                 return Update::redraw().with_command(tasks::login(
                     name,
                     profile,
@@ -1074,6 +1122,205 @@ impl App {
             _ => {
                 if let Some(field) = focused_login_field(form) {
                     field.handle_key(key);
+                }
+            }
+        }
+        Update::redraw()
+    }
+
+    fn browser_started(
+        &mut self,
+        result: Result<Box<crate::msg::BrowserStart>, String>,
+    ) -> Update<Msg> {
+        let Some(form) = self.login.as_mut().filter(|f| f.busy) else {
+            return Update::none();
+        };
+        match result {
+            Ok(start) => {
+                let url = start.pending.url();
+                if let Err(e) = sendsafely_tui_engine::open_browser(&url) {
+                    log::warn!("could not open a browser: {e}");
+                }
+                form.browser_url = Some(url);
+                Update::redraw().with_command(tasks::wait_browser(*start))
+            }
+            Err(e) => {
+                form.busy = false;
+                form.error = Some(e);
+                Update::redraw()
+            }
+        }
+    }
+
+    fn browser_logged_in(
+        &mut self,
+        result: Result<Box<crate::msg::BrowserDone>, String>,
+    ) -> Update<Msg> {
+        let Some(form) = self.login.as_mut().filter(|f| f.busy) else {
+            return Update::none();
+        };
+        let done = match result {
+            Ok(done) => done,
+            Err(e) => {
+                form.busy = false;
+                form.browser_url = None;
+                form.error = Some(e);
+                return Update::redraw();
+            }
+        };
+        let saved = (|| {
+            let dir = sendsafely_tui_config::config_dir()?;
+            let store = sendsafely_tui_secrets::open(done.profile.secret_store, &dir);
+            sendsafely_tui_engine::save_browser_login(
+                &mut self.config,
+                &done.name,
+                done.profile.clone(),
+                store.as_ref(),
+                &done.login,
+            )?;
+            Session::open(&self.config, Some(&done.name), store)
+        })();
+        match saved {
+            Ok(session) => {
+                self.login = None;
+                self.session = Some(session);
+                self.user = Some(done.login.user);
+                self.toast(
+                    Tone::Success,
+                    "Signed in with your browser — welcome to ssafe",
+                );
+                self.start()
+            }
+            Err(e) => {
+                if let Some(form) = self.login.as_mut() {
+                    form.busy = false;
+                    form.browser_url = None;
+                    form.error = Some(e.to_string());
+                }
+                Update::redraw()
+            }
+        }
+    }
+
+    fn open_unlock(&mut self) -> Update<Msg> {
+        let email = self
+            .user
+            .as_ref()
+            .map(|u| u.email.clone())
+            .or_else(|| self.session.as_ref().and_then(|s| s.profile.email.clone()))
+            .unwrap_or_default();
+        self.modal = Some(Modal::Unlock(Box::new(UnlockState::new(email))));
+        Update::redraw()
+    }
+
+    fn unlock_result(&mut self, result: Result<crate::msg::UnlockResult, String>) -> Update<Msg> {
+        let Some(Modal::Unlock(state)) = self.modal.as_mut() else {
+            return Update::none();
+        };
+        state.busy = false;
+        match result {
+            Ok(crate::msg::UnlockResult::TwoFactor(token)) => {
+                state.step = UnlockStep::TwoFactor { token };
+                Update::redraw()
+            }
+            Ok(crate::msg::UnlockResult::Unlocked(session)) => {
+                self.modal = None;
+                self.session = Some(*session);
+                self.registering_device = true;
+                self.toast(Tone::Success, "API key stored — trusting this device…");
+                let session = self.session.clone().expect("just set");
+                Update::redraw().with_command(tasks::register_device(
+                    &session,
+                    session.profile.secret_store,
+                ))
+            }
+            Err(e) => {
+                state.error = Some(e);
+                Update::redraw()
+            }
+        }
+    }
+
+    fn on_unlock_key(&mut self, key: KeyStroke) -> Update<Msg> {
+        let Some(session) = self.session.clone() else {
+            return Update::none();
+        };
+        let Some(Modal::Unlock(state)) = self.modal.as_mut() else {
+            return Update::none();
+        };
+        if state.busy {
+            return Update::none();
+        }
+        if key.key == KeyCode::Escape {
+            self.modal = None;
+            self.toast(
+                Tone::Info,
+                "Device features stay off — Ctrl-K → Unlock to enable later",
+            );
+            return Update::redraw();
+        }
+        state.error = None;
+        match (&state.step, key.key) {
+            (UnlockStep::Password | UnlockStep::Paste, KeyCode::Tab) => {
+                state.step = if state.step == UnlockStep::Paste {
+                    UnlockStep::Password
+                } else {
+                    UnlockStep::Paste
+                };
+            }
+            (UnlockStep::Paste, KeyCode::Up | KeyCode::Down) => {
+                state.paste_focus = 1 - state.paste_focus;
+            }
+            (UnlockStep::Password, KeyCode::Enter) => {
+                if state.password.is_empty() {
+                    state.error = Some("Enter your password".into());
+                } else {
+                    state.busy = true;
+                    let cmd = tasks::unlock_password(
+                        &session,
+                        state.email.clone(),
+                        Secret::new(state.password.value()),
+                        None,
+                    );
+                    return Update::redraw().with_command(cmd);
+                }
+            }
+            (UnlockStep::TwoFactor { token }, KeyCode::Enter) => {
+                let two_factor = Some((token.clone(), state.code.value().trim().to_owned()));
+                state.busy = true;
+                let cmd = tasks::unlock_password(
+                    &session,
+                    state.email.clone(),
+                    Secret::new(state.password.value()),
+                    two_factor,
+                );
+                return Update::redraw().with_command(cmd);
+            }
+            (UnlockStep::Paste, KeyCode::Enter) if state.paste_focus == 0 => state.paste_focus = 1,
+            (UnlockStep::Paste, KeyCode::Enter) => {
+                if state.api_key.is_empty() || state.api_secret.is_empty() {
+                    state.error = Some("Paste both the API key and the secret".into());
+                } else {
+                    state.busy = true;
+                    let cmd = tasks::unlock_paste(
+                        &session,
+                        state.api_key.value().trim().to_owned(),
+                        Secret::new(state.api_secret.value().trim()),
+                    );
+                    return Update::redraw().with_command(cmd);
+                }
+            }
+            (UnlockStep::Password, _) => {
+                state.password.handle_key(key);
+            }
+            (UnlockStep::TwoFactor { .. }, _) => {
+                state.code.handle_key(key);
+            }
+            (UnlockStep::Paste, _) => {
+                if state.paste_focus == 0 {
+                    state.api_key.handle_key(key);
+                } else {
+                    state.api_secret.handle_key(key);
                 }
             }
         }
@@ -1092,7 +1339,7 @@ const fn focused_login_field(form: &mut crate::state::LoginForm) -> Option<&mut 
         LoginField::ApiKey => Some(&mut form.api_key),
         LoginField::ApiSecret => Some(&mut form.api_secret),
         LoginField::Profile => Some(&mut form.profile),
-        LoginField::Store => None,
+        LoginField::Store | LoginField::Method => None,
     }
 }
 

@@ -12,16 +12,20 @@ version.workspace    = true
 
 [dependencies]
 log                    = { workspace = true }
-sendsafely             = { workspace = true, features = ["switchy"] }
+sendsafely             = { workspace = true, features = ["oauth-loopback", "switchy"] }
 sendsafely_tui_config  = { workspace = true }
 sendsafely_tui_secrets = { workspace = true }
+serde_json             = { workspace = true }
 switchy_async          = { workspace = true, features = ["sync"] }
 tempfile               = { workspace = true }
 thiserror              = { workspace = true }
+time                   = { workspace = true }
+zeroize                = { workspace = true }
 zip                    = { workspace = true }
 
 [dev-dependencies]
 sendsafely = { workspace = true, features = ["switchy", "testing"] }
+url        = { workspace = true }
 
 [features]
 default = []

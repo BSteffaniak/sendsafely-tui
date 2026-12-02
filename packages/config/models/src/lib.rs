@@ -75,6 +75,18 @@ impl SecretBackend {
     }
 }
 
+/// How a profile authenticates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AuthMethod {
+    /// API key + secret (HMAC-signed requests).
+    #[default]
+    ApiKey,
+    /// OAuth 2.1 browser sign-in (refreshing bearer tokens). An API key may
+    /// also be stored to unlock trusted-device features.
+    Oauth,
+}
+
 /// How files are uploaded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -113,6 +125,15 @@ pub struct Profile {
     /// Concurrent segment transfers per file.
     #[serde(default)]
     pub concurrency: Option<usize>,
+    /// How this profile authenticates.
+    #[serde(default)]
+    pub auth: AuthMethod,
+    /// OAuth client ID override (a client metadata document URL).
+    #[serde(default)]
+    pub oauth_client_id: Option<String>,
+    /// OAuth authorization server override.
+    #[serde(default)]
+    pub oauth_issuer: Option<String>,
 }
 
 const fn yes() -> bool {
@@ -132,6 +153,9 @@ impl Profile {
             download_dir: None,
             upload_path: UploadPath::default(),
             concurrency: None,
+            auth: AuthMethod::default(),
+            oauth_client_id: None,
+            oauth_issuer: None,
         }
     }
 }

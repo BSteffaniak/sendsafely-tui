@@ -172,6 +172,7 @@ pub fn render(app: &App, modal: &Modal, cx: &mut PaintCx<'_, '_>, full: Rect) {
             recipients,
         } => sent(app, cx, full, link, *needs_approval, recipients),
         Modal::Compose(state) => super::compose::render(app, state, cx, full),
+        Modal::Unlock(state) => unlock(app, state, cx, full),
     }
 }
 
@@ -419,6 +420,123 @@ fn sent(
         cx,
         ui::row(inner, inner.height - 1),
         &[("c", "copy link"), ("⏎", "done")],
+        &theme,
+        bg,
+    );
+}
+
+#[allow(clippy::too_many_lines)] // one dialog layout reads best in one place
+fn unlock(app: &App, state: &crate::state::UnlockState, cx: &mut PaintCx<'_, '_>, full: Rect) {
+    use crate::state::UnlockStep;
+    let theme = app.theme;
+    let inner = frame(cx, full, &theme, " Unlock trusted-device features ", 78, 17);
+    let bg = color(theme.overlay);
+    let intro = "SendSafely doesn't allow trusted-device keys over OAuth yet. Sending and opening links work now; to also pop packages, recover links, and decrypt your inbox without links, ssafe needs an API key for this machine. This is a one-time step.";
+    let mut y = inner.y;
+    for l in ui::wrap(intro, usize::from(inner.width)) {
+        ui::put_str(cx, inner.x, y, inner.width, &l, theme.muted().bg(bg));
+        y += 1;
+    }
+    y += 1;
+    let tabs = Line::from_spans(vec![
+        if state.step == UnlockStep::Paste {
+            Span::styled(" Use my password ", theme.muted().bg(bg))
+        } else {
+            ui::badge("Use my password", theme.badge(Tone::Info))
+        },
+        Span::styled("  ", Style::new().bg(bg)),
+        if state.step == UnlockStep::Paste {
+            ui::badge("Paste an API key", theme.badge(Tone::Info))
+        } else {
+            Span::styled(" Paste an API key ", theme.muted().bg(bg))
+        },
+    ]);
+    ui::put(cx, inner.x, y, inner.width, &tabs);
+    y += 2;
+    let field = |cx: &mut PaintCx<'_, '_>, y: u16, label: &str, f: &TextField, focused: bool| {
+        ui::put_str(
+            cx,
+            inner.x,
+            y,
+            14,
+            label,
+            if focused {
+                theme.title().bg(bg)
+            } else {
+                theme.muted().bg(bg)
+            },
+        );
+        input(
+            cx,
+            Rect::new(inner.x + 14, y, inner.width.saturating_sub(14), 1),
+            f,
+            &theme,
+            focused && !state.busy,
+            app.tick,
+        );
+    };
+    match &state.step {
+        UnlockStep::Password => {
+            ui::put_str(
+                cx,
+                inner.x,
+                y,
+                inner.width,
+                &format!("Account  {}", state.email),
+                theme.text().bg(bg),
+            );
+            field(cx, y + 2, "Password", &state.password, true);
+        }
+        UnlockStep::TwoFactor { .. } => {
+            ui::put_str(
+                cx,
+                inner.x,
+                y,
+                inner.width,
+                "We texted you a code.",
+                theme.text().bg(bg),
+            );
+            field(cx, y + 2, "SMS code", &state.code, true);
+        }
+        UnlockStep::Paste => {
+            field(cx, y, "API key", &state.api_key, state.paste_focus == 0);
+            field(
+                cx,
+                y + 2,
+                "API secret",
+                &state.api_secret,
+                state.paste_focus == 1,
+            );
+        }
+    }
+    let status_y = inner.bottom().saturating_sub(2);
+    if state.busy {
+        ui::put_str(
+            cx,
+            inner.x,
+            status_y,
+            inner.width,
+            &format!("{} working…", ui::spinner(app.tick)),
+            theme.accent().bg(bg),
+        );
+    } else if let Some(e) = &state.error {
+        ui::put_str(
+            cx,
+            inner.x,
+            status_y,
+            inner.width,
+            &ui::ellipsize(e, usize::from(inner.width)),
+            theme.tone_text(Tone::Error).bg(bg),
+        );
+    }
+    ui::key_hints(
+        cx,
+        ui::row(inner, inner.height - 1),
+        &[
+            ("⏎", "continue"),
+            ("tab", "switch method"),
+            ("esc", "later"),
+        ],
         &theme,
         bg,
     );

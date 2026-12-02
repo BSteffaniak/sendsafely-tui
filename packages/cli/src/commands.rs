@@ -9,15 +9,17 @@ use sendsafely::models::PackageSummary;
 use sendsafely::{PackageListKind, SendEvent, SendRequest, TransferEvent};
 use sendsafely_tui_config::{Config, Profile, SecretBackend};
 use sendsafely_tui_engine::{
-    EngineError, LoginOutcome, PackageRef, Session, download_package, ensure_device, format,
-    login_with_api_key, login_with_password, open_package, prepare_upload, remove_profile,
-    resolve_package, save_login,
+    EngineError, LoginOutcome, PackageRef, Session, UnlockOutcome, add_api_key,
+    begin_browser_login, download_package, ensure_device, format, login_with_api_key,
+    login_with_password, open_browser, open_package, prepare_upload, remove_profile,
+    resolve_package, save_browser_login, save_login, sign_out, unlock_with_password,
 };
 use sendsafely_tui_secrets::{Secret, SecretStore};
 use sendsafely_tui_theme::Theme;
 
 use crate::args::{
-    Cli, Command, DeviceCommand, ListKind, LoginArgs, LsArgs, ProfileCommand, SendArgs, Store,
+    Cli, Command, DeviceCommand, ListKind, LoginArgs, LoginMethod, LsArgs, ProfileCommand,
+    SendArgs, Store,
 };
 use crate::output::{Out, ProgressLine};
 
@@ -27,7 +29,7 @@ struct Ctx {
     out: Out,
 }
 
-fn store_for(backend: SecretBackend) -> Result<Box<dyn SecretStore>> {
+fn store_for(backend: SecretBackend) -> Result<Arc<dyn SecretStore>> {
     Ok(sendsafely_tui_secrets::open(
         backend,
         &sendsafely_tui_config::config_dir()?,
@@ -35,7 +37,7 @@ fn store_for(backend: SecretBackend) -> Result<Box<dyn SecretStore>> {
 }
 
 impl Ctx {
-    fn profile_store(&self) -> Result<Box<dyn SecretStore>> {
+    fn profile_store(&self) -> Result<Arc<dyn SecretStore>> {
         let backend = self
             .config
             .resolve_profile(self.profile.as_deref())
@@ -45,11 +47,7 @@ impl Ctx {
 
     fn session(&self) -> Result<Session> {
         let store = self.profile_store()?;
-        Ok(Session::open(
-            &self.config,
-            self.profile.as_deref(),
-            store.as_ref(),
-        )?)
+        Ok(Session::open(&self.config, self.profile.as_deref(), store)?)
     }
 }
 
@@ -65,7 +63,7 @@ pub async fn dispatch(cli: Cli) -> Result<()> {
     match cli.command {
         None => Box::pin(tui(ctx)).await,
         Some(Command::Login(args)) => Box::pin(login(ctx, args)).await,
-        Some(Command::Logout) => logout(ctx),
+        Some(Command::Logout) => logout(ctx).await,
         Some(Command::Whoami) => whoami(&ctx).await,
         Some(Command::Send(args)) => Box::pin(send(&ctx, args)).await,
         Some(Command::Pop { output }) => pop(&ctx, output).await,
@@ -93,7 +91,7 @@ async fn tui(ctx: Ctx) -> Result<()> {
         },
     };
     let app = sendsafely_tui_app::App::new(ctx.config, session, error);
-    sendsafely_tui_app::run(app).await?;
+    Box::pin(sendsafely_tui_app::run(app)).await?;
     Ok(())
 }
 
@@ -116,78 +114,73 @@ fn prompt(label: &str, secret: bool) -> Result<String> {
 }
 
 async fn login(mut ctx: Ctx, args: LoginArgs) -> Result<()> {
+    if args.add_api_key {
+        let mut session = ctx.session()?;
+        let store = ctx.profile_store()?;
+        unlock_device(&ctx, &mut session, store.as_ref(), args.email.as_deref()).await?;
+        return Ok(());
+    }
     let name = ctx.profile.clone().unwrap_or_else(|| "default".to_owned());
     let mut profile = Profile::new(args.host.trim().trim_end_matches('/'));
     profile.secret_store = match args.store {
         Store::Keychain => SecretBackend::Keychain,
         Store::Vault => SecretBackend::Vault,
     };
-    ctx.out.heading(&format!("Signing in to {}", profile.host));
-
-    let (api_key, api_secret) = if args.password {
-        let email = match args.email {
-            Some(e) => e,
-            None => prompt("  Email: ", false)?,
-        };
-        let password = prompt("  Password: ", true)?;
-        match login_with_password(&profile.host, &email, &password, None).await? {
-            LoginOutcome::Credentials {
-                api_key,
-                api_secret,
-            } => (api_key, api_secret),
-            LoginOutcome::TwoFactorRequired { token } => {
-                let code = prompt("  SMS code: ", false)?;
-                match login_with_password(&profile.host, &email, &password, Some((&token, &code)))
-                    .await?
-                {
-                    LoginOutcome::Credentials {
-                        api_key,
-                        api_secret,
-                    } => (api_key, api_secret),
-                    LoginOutcome::TwoFactorRequired { .. } => {
-                        bail!("two-factor verification failed")
-                    }
-                }
-            }
+    let method = args.method.unwrap_or_else(|| {
+        if std::env::var_os("SENDSAFELY_API_KEY").is_some() {
+            LoginMethod::ApiKey
+        } else {
+            LoginMethod::Browser
         }
-    } else {
-        let key = match args.api_key {
-            Some(k) => k,
-            None => prompt("  API key: ", false)?,
-        };
-        let secret = match std::env::var("SENDSAFELY_API_SECRET") {
-            Ok(s) if !s.is_empty() => s,
-            _ => prompt("  API secret: ", true)?,
-        };
-        (key, Secret::new(secret))
-    };
-
-    let user = login_with_api_key(&profile, &api_key, api_secret.expose())
-        .await
-        .context("credentials were rejected")?;
-    profile.email = Some(user.email.clone());
+    });
+    ctx.out.heading(&format!("Signing in to {}", profile.host));
     let store = store_for(profile.secret_store)?;
-    save_login(
-        &mut ctx.config,
-        &name,
-        profile,
-        store.as_ref(),
-        &api_key,
-        &api_secret,
-    )?;
-    ctx.out.kv("account", &user.email);
+
+    let email = match method {
+        LoginMethod::Browser => {
+            let login = browser_login(&ctx, &profile, args.no_browser).await?;
+            let email = login.user.email.clone();
+            save_browser_login(&mut ctx.config, &name, profile, store.as_ref(), &login)?;
+            ctx.out.kv("method", "OAuth (browser)");
+            email
+        }
+        LoginMethod::ApiKey | LoginMethod::Password => {
+            let (api_key, api_secret) = if method == LoginMethod::Password {
+                password_credentials(&profile.host, args.email.as_deref()).await?
+            } else {
+                let key = match std::env::var("SENDSAFELY_API_KEY") {
+                    Ok(k) if !k.is_empty() => k,
+                    _ => prompt("  API key: ", false)?,
+                };
+                let secret = match std::env::var("SENDSAFELY_API_SECRET") {
+                    Ok(s) if !s.is_empty() => s,
+                    _ => prompt("  API secret: ", true)?,
+                };
+                (key, Secret::new(secret))
+            };
+            let user = login_with_api_key(&profile, &api_key, api_secret.expose())
+                .await
+                .context("credentials were rejected")?;
+            profile.email = Some(user.email.clone());
+            save_login(
+                &mut ctx.config,
+                &name,
+                profile,
+                store.as_ref(),
+                &api_key,
+                &api_secret,
+            )?;
+            ctx.out.kv("method", "API key");
+            user.email
+        }
+    };
+    ctx.out.kv("account", &email);
     ctx.out.kv("profile", &name);
     ctx.out.kv("secrets", store.label());
 
     ctx.profile = Some(name);
     let mut session = ctx.session()?;
-    eprint!("  {} registering this device…", ctx.out.muted("·"));
-    std::io::stderr().flush()?;
-    let registered = ensure_device(&mut session, store.as_ref()).await?;
-    eprint!("\r\x1b[2K");
-    if registered {
-        ctx.out.kv("device", &ctx.out.ok("trusted ✓"));
-    }
+    register_device(&ctx, &mut session, store.as_ref()).await?;
     eprintln!(
         "{} Signed in. Run `ssafe` to open the interface.",
         ctx.out.ok("✓")
@@ -195,14 +188,167 @@ async fn login(mut ctx: Ctx, args: LoginArgs) -> Result<()> {
     Ok(())
 }
 
-fn logout(mut ctx: Ctx) -> Result<()> {
+async fn browser_login(
+    ctx: &Ctx,
+    profile: &Profile,
+    no_browser: bool,
+) -> Result<sendsafely_tui_engine::BrowserLogin> {
+    let pending = begin_browser_login(profile, !no_browser).await?;
+    let url = pending.url();
+    if no_browser {
+        eprintln!(
+            "  Open this URL in any browser and sign in:\n\n    {}\n",
+            ctx.out.accent(&url)
+        );
+        eprintln!(
+            "  {}",
+            ctx.out
+                .muted("Your browser will then fail to load a 127.0.0.1 page — that's expected.")
+        );
+        let pasted = prompt(
+            "  Paste the full address from the browser's address bar: ",
+            false,
+        )?;
+        return Ok(pending.complete_with_redirect(&pasted).await?);
+    }
+    if open_browser(&url).is_ok() {
+        eprintln!(
+            "  {} opened your browser — finish signing in there.",
+            ctx.out.accent("↗")
+        );
+    }
+    eprintln!(
+        "  {}",
+        ctx.out.muted(&format!("If nothing opened, visit: {url}"))
+    );
+    eprint!("  {} waiting for the browser…", ctx.out.muted("·"));
+    std::io::stderr().flush()?;
+    let result = pending.wait().await;
+    eprint!("\r\x1b[2K");
+    Ok(result?)
+}
+
+async fn password_credentials(host: &str, email: Option<&str>) -> Result<(String, Secret)> {
+    let email = match email {
+        Some(e) => e.to_owned(),
+        None => prompt("  Email: ", false)?,
+    };
+    let password = prompt("  Password: ", true)?;
+    match login_with_password(host, &email, &password, None).await? {
+        LoginOutcome::Credentials {
+            api_key,
+            api_secret,
+        } => Ok((api_key, api_secret)),
+        LoginOutcome::TwoFactorRequired { token } => {
+            let code = prompt("  SMS code: ", false)?;
+            match login_with_password(host, &email, &password, Some((&token, &code))).await? {
+                LoginOutcome::Credentials {
+                    api_key,
+                    api_secret,
+                } => Ok((api_key, api_secret)),
+                LoginOutcome::TwoFactorRequired { .. } => bail!("two-factor verification failed"),
+            }
+        }
+    }
+}
+
+/// Register this machine as a trusted device; under OAuth, offer the
+/// one-time API-key unlock if the server refuses device operations.
+async fn register_device(ctx: &Ctx, session: &mut Session, store: &dyn SecretStore) -> Result<()> {
+    eprint!("  {} registering this device…", ctx.out.muted("·"));
+    std::io::stderr().flush()?;
+    let result = ensure_device(session, store).await;
+    eprint!("\r\x1b[2K");
+    match result {
+        Ok(true) => ctx.out.kv("device", &ctx.out.ok("trusted ✓")),
+        Ok(false) => {}
+        Err(EngineError::DeviceNeedsApiKey) => {
+            eprintln!(
+                "\n  {} SendSafely doesn't allow trusted-device keys over OAuth yet. Sending and\n    opening links work; to also use pop, link recovery, and inbox decryption,\n    ssafe can create an API key for this machine (one time).",
+                ctx.out.warn("!")
+            );
+            if std::io::stdin().is_terminal() {
+                unlock_device(
+                    ctx,
+                    session,
+                    store,
+                    session.profile.email.clone().as_deref(),
+                )
+                .await?;
+            } else {
+                eprintln!("    Run `ssafe login --add-api-key` later.");
+            }
+        }
+        Err(e) => return Err(e.into()),
+    }
+    Ok(())
+}
+
+async fn unlock_device(
+    ctx: &Ctx,
+    session: &mut Session,
+    store: &dyn SecretStore,
+    email: Option<&str>,
+) -> Result<()> {
+    let choice = prompt(
+        "  [p] use my password (recommended)  [k] paste an API key  [s] skip: ",
+        false,
+    )?;
+    match choice.to_ascii_lowercase().as_str() {
+        "k" => {
+            let key = prompt("  API key: ", false)?;
+            let secret = Secret::new(prompt("  API secret: ", true)?);
+            add_api_key(session, store, &key, &secret).await?;
+        }
+        "s" => {
+            eprintln!(
+                "  {}",
+                ctx.out
+                    .muted("Skipped. Run `ssafe login --add-api-key` any time.")
+            );
+            return Ok(());
+        }
+        _ => {
+            let email = match email {
+                Some(e) => e.to_owned(),
+                None => prompt("  Email: ", false)?,
+            };
+            let password = prompt("  Password: ", true)?;
+            if let UnlockOutcome::TwoFactorRequired { token } =
+                unlock_with_password(session, store, &email, &password, None).await?
+            {
+                let code = prompt("  SMS code: ", false)?;
+                if unlock_with_password(session, store, &email, &password, Some((&token, &code)))
+                    .await?
+                    != UnlockOutcome::Unlocked
+                {
+                    bail!("two-factor verification failed");
+                }
+            }
+        }
+    }
+    ctx.out.kv("api key", &ctx.out.ok("stored ✓"));
+    if ensure_device(session, store).await? {
+        ctx.out.kv("device", &ctx.out.ok("trusted ✓"));
+    }
+    Ok(())
+}
+
+async fn logout(mut ctx: Ctx) -> Result<()> {
     let Some((name, _)) = ctx.config.resolve_profile(ctx.profile.as_deref()) else {
         bail!("no profile to log out of");
     };
     let name = name.to_owned();
     let store = ctx.profile_store()?;
-    remove_profile(&mut ctx.config, &name, store.as_ref())?;
-    eprintln!("{} removed profile {name} and its secrets", ctx.out.ok("✓"));
+    match ctx.session() {
+        // Revoke OAuth tokens server-side when we can.
+        Ok(session) => sign_out(&mut ctx.config, &session, store.as_ref()).await?,
+        Err(_) => remove_profile(&mut ctx.config, &name, store.as_ref())?,
+    }
+    eprintln!(
+        "{} signed out of {name} and removed its secrets",
+        ctx.out.ok("✓")
+    );
     Ok(())
 }
 
@@ -213,6 +359,14 @@ async fn whoami(ctx: &Ctx) -> Result<()> {
     ctx.out.kv("email", &user.email);
     ctx.out.kv("profile", &session.profile_name);
     ctx.out.kv("host", session.host());
+    ctx.out.kv(
+        "sign-in",
+        match (session.is_oauth(), session.hmac.is_some()) {
+            (true, true) => "OAuth (browser) + API key for device features",
+            (true, false) => "OAuth (browser)",
+            _ => "API key",
+        },
+    );
     ctx.out.kv(
         "device",
         &if session.device.is_some() {
@@ -345,7 +499,7 @@ async fn send(ctx: &Ctx, args: SendArgs) -> Result<()> {
     }
     request.finalize.notify_recipients = args.notify;
 
-    let outcome = match session.client.send(request).await {
+    let outcome = match session.send_package(request).await {
         Ok(o) => o,
         Err(e) => {
             progress
@@ -680,7 +834,10 @@ async fn device(ctx: &Ctx, cmd: DeviceCommand) -> Result<()> {
         },
         DeviceCommand::Revoke => {
             let device = session.device()?.clone();
-            session.client.revoke_device(&device.public_key_id).await?;
+            session
+                .device_client()
+                .revoke_device(&device.public_key_id)
+                .await?;
             store.delete(
                 &session.profile_name,
                 sendsafely_tui_secrets::SecretKind::DevicePrivateKey,

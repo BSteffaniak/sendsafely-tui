@@ -70,6 +70,7 @@ pub fn render(app: &mut App, cx: &mut PaintCx<'_, '_>, area: Rect) {
     }
 }
 
+#[allow(clippy::too_many_lines)] // one top-to-bottom layout reads best in one place
 fn card(app: &App, cx: &mut PaintCx<'_, '_>, area: Rect, t: &Transfer, selected: bool) {
     let theme = app.theme;
     let bg = if selected {

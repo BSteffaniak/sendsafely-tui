@@ -293,6 +293,7 @@ fn message(app: &App, c: &ComposeState, cx: &mut PaintCx<'_, '_>, body: Rect) {
     );
 }
 
+#[allow(clippy::too_many_lines)] // one top-to-bottom layout reads best in one place
 fn review(app: &App, c: &ComposeState, cx: &mut PaintCx<'_, '_>, body: Rect) {
     let theme = app.theme;
     let bg = color(theme.overlay);

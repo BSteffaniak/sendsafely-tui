@@ -88,16 +88,32 @@ pub struct LoginArgs {
     /// Where to store secrets.
     #[arg(long, value_enum, default_value_t = Store::Keychain)]
     pub store: Store,
-    /// Sign in with email and password (generates an API key; supports 2FA).
-    #[arg(long, conflicts_with = "api_key")]
-    pub password: bool,
-    /// Account email (with --password).
+    /// How to sign in (default: browser, or api-key when
+    /// `SENDSAFELY_API_KEY` is set).
+    #[arg(long, value_enum)]
+    pub method: Option<LoginMethod>,
+    /// Browser sign-in without opening a browser here: print the URL, then
+    /// paste the address you were redirected to (for SSH sessions).
+    #[arg(long)]
+    pub no_browser: bool,
+    /// Add an API key to the current OAuth profile to unlock trusted-device
+    /// features (pop, link recovery, opening received packages without a link).
+    #[arg(long, conflicts_with_all = ["method", "no_browser"])]
+    pub add_api_key: bool,
+    /// Account email (password sign-in).
     #[arg(long)]
     pub email: Option<String>,
-    /// API key (otherwise prompted; secret always prompted or read from
-    /// `SENDSAFELY_API_SECRET`).
-    #[arg(long, env = "SENDSAFELY_API_KEY", hide_env_values = true)]
-    pub api_key: Option<String>,
+}
+
+/// Sign-in methods.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum LoginMethod {
+    /// OAuth in your browser (SSO-friendly, no secrets to copy).
+    Browser,
+    /// Paste an API key and secret.
+    ApiKey,
+    /// Email + password (+ SMS code); generates an API key.
+    Password,
 }
 
 /// Secret store choices.

@@ -39,15 +39,18 @@ pub enum SecretKind {
     /// The server-side ID of the trusted-device public key (not secret, but
     /// kept with the private key so they never drift apart).
     DevicePublicKeyId,
+    /// OAuth tokens (JSON: access/refresh token, expiry, scope).
+    OAuthTokens,
 }
 
 impl SecretKind {
     /// Every kind.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::ApiKey,
         Self::ApiSecret,
         Self::DevicePrivateKey,
         Self::DevicePublicKeyId,
+        Self::OAuthTokens,
     ];
 
     /// Stable storage name.
@@ -58,6 +61,7 @@ impl SecretKind {
             Self::ApiSecret => "api-secret",
             Self::DevicePrivateKey => "device-private-key",
             Self::DevicePublicKeyId => "device-public-key-id",
+            Self::OAuthTokens => "oauth-tokens",
         }
     }
 
@@ -69,6 +73,7 @@ impl SecretKind {
             Self::ApiSecret => "SENDSAFELY_API_SECRET",
             Self::DevicePrivateKey => "SENDSAFELY_DEVICE_PRIVATE_KEY",
             Self::DevicePublicKeyId => "SENDSAFELY_DEVICE_PUBLIC_KEY_ID",
+            Self::OAuthTokens => "SENDSAFELY_OAUTH_TOKENS",
         }
     }
 }
@@ -152,11 +157,14 @@ pub trait SecretStore: Send + Sync {
 
 /// Open the store for a backend. `config_dir` hosts the vault file.
 #[must_use]
-pub fn open(backend: SecretBackend, config_dir: &std::path::Path) -> Box<dyn SecretStore> {
+pub fn open(
+    backend: SecretBackend,
+    config_dir: &std::path::Path,
+) -> std::sync::Arc<dyn SecretStore> {
     match backend {
-        SecretBackend::Keychain => Box::new(KeychainStore),
-        SecretBackend::Vault => Box::new(VaultStore::new(config_dir.join("vault"))),
-        SecretBackend::Env => Box::new(EnvStore),
+        SecretBackend::Keychain => std::sync::Arc::new(KeychainStore),
+        SecretBackend::Vault => std::sync::Arc::new(VaultStore::new(config_dir.join("vault"))),
+        SecretBackend::Env => std::sync::Arc::new(EnvStore),
     }
 }
 

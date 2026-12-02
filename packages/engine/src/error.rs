@@ -27,6 +27,12 @@ pub enum EngineError {
     /// The profile has no stored API credentials.
     #[error("profile {0:?} has no stored credentials — run `ssafe login`")]
     NotLoggedIn(String),
+    /// The server refused trusted-device operations for the OAuth token and
+    /// no API key is stored to perform them.
+    #[error(
+        "trusted-device features need an API key for this OAuth sign-in — run `ssafe login --add-api-key` (password or pasted key)"
+    )]
+    DeviceNeedsApiKey,
     /// No trusted device is registered for this profile.
     #[error("this device is not registered — run `ssafe device register`")]
     NoDevice,

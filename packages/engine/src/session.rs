@@ -1,8 +1,12 @@
 //! Sessions: a profile, its secrets, and a ready client.
 
+use std::sync::Arc;
+
 use sendsafely::models::{PublicKeyId, UserInfo};
-use sendsafely::{Client, DeviceKey, DeviceKeyPair, GenerateKeyOutcome, UploadMode};
-use sendsafely_tui_config::{Config, Profile, UploadPath};
+use sendsafely::{
+    Client, DeviceKey, DeviceKeyPair, GenerateKeyOutcome, SendOutcome, SendRequest, UploadMode,
+};
+use sendsafely_tui_config::{AuthMethod, Config, Profile, UploadPath};
 use sendsafely_tui_secrets::{Secret, SecretKind, SecretStore};
 
 use crate::{CLIENT_VERSION, EngineError, Result};
@@ -17,8 +21,11 @@ pub struct Session {
     pub profile_name: String,
     /// Profile settings.
     pub profile: Profile,
-    /// The SDK client.
+    /// The primary SDK client (OAuth or API key).
     pub client: SsClient,
+    /// An API-key client for OAuth profiles that also stored a key; used for
+    /// trusted-device operations the server refuses under OAuth.
+    pub hmac: Option<SsClient>,
     /// This machine's trusted-device key, if registered.
     pub device: Option<DeviceKey>,
 }
@@ -29,8 +36,14 @@ pub struct Session {
 ///
 /// * [`EngineError::Sdk`] if the HTTP client cannot be initialized
 pub fn client_for(profile: &Profile, api_key: &str, api_secret: &str) -> Result<SsClient> {
-    Ok(Client::builder(&profile.host)
-        .api_key(api_key, api_secret)
+    configure(
+        Client::builder(&profile.host).api_key(api_key, api_secret),
+        profile,
+    )
+}
+
+fn configure(builder: sendsafely::ClientBuilder<()>, profile: &Profile) -> Result<SsClient> {
+    Ok(builder
         .configure(|c| {
             c.client_version = Some(CLIENT_VERSION.to_owned());
             c.upload_mode = match profile.upload_path {
@@ -55,7 +68,7 @@ impl Session {
     pub fn open(
         config: &Config,
         profile_name: Option<&str>,
-        store: &dyn SecretStore,
+        store: Arc<dyn SecretStore>,
     ) -> Result<Self> {
         let (name, profile) = match config.resolve_profile(profile_name) {
             Some(found) => found,
@@ -68,15 +81,27 @@ impl Session {
         };
         let key = store.get(name, SecretKind::ApiKey)?;
         let secret = store.get(name, SecretKind::ApiSecret)?;
-        let (Some(key), Some(secret)) = (key, secret) else {
-            return Err(EngineError::NotLoggedIn(name.to_owned()));
+        let hmac = match (key, secret) {
+            (Some(key), Some(secret)) => Some(client_for(profile, key.expose(), secret.expose())?),
+            _ => None,
         };
-        let client = client_for(profile, key.expose(), secret.expose())?;
-        let device = load_device(name, store)?;
+        let device = load_device(name, store.as_ref())?;
+        let (client, hmac) = match profile.auth {
+            AuthMethod::ApiKey => (
+                hmac.ok_or_else(|| EngineError::NotLoggedIn(name.to_owned()))?,
+                None,
+            ),
+            AuthMethod::Oauth => {
+                let session = crate::oauth::session_for(name, profile, store)?;
+                let client = configure(Client::builder(&profile.host).oauth(session), profile)?;
+                (client, hmac)
+            }
+        };
         Ok(Self {
             profile_name: name.to_owned(),
             profile: profile.clone(),
             client,
+            hmac,
             device,
         })
     }
@@ -94,6 +119,37 @@ impl Session {
             .download_dir
             .clone()
             .unwrap_or_else(sendsafely_tui_config::default_download_dir)
+    }
+
+    /// The client to use for trusted-device operations: the API-key client
+    /// when one is stored, otherwise the primary client.
+    #[must_use]
+    pub fn device_client(&self) -> &SsClient {
+        self.hmac.as_ref().unwrap_or(&self.client)
+    }
+
+    /// Whether this session signs in with OAuth.
+    #[must_use]
+    pub fn is_oauth(&self) -> bool {
+        self.client.is_oauth()
+    }
+
+    /// Send a package. Over OAuth, trusted-device keycode sync is repeated
+    /// through the API-key client (when stored) so every device — including
+    /// this one — can open the package later without the link.
+    ///
+    /// # Errors
+    ///
+    /// * [`EngineError::Sdk`] if the send fails
+    pub async fn send_package(&self, request: SendRequest) -> Result<SendOutcome> {
+        let outcome = self.client.send(request).await?;
+        if self.is_oauth()
+            && let Some(hmac) = &self.hmac
+            && let Err(e) = hmac.sync_keycode(&outcome.handle).await
+        {
+            log::warn!("keycode sync via API key failed: {e}");
+        }
+        Ok(outcome)
     }
 
     /// The trusted-device key, or [`EngineError::NoDevice`].
@@ -252,10 +308,17 @@ pub async fn ensure_device(session: &mut Session, store: &dyn SecretStore) -> Re
         .await
         .map_err(|e| EngineError::Task(e.to_string()))??;
     let description = format!("ssafe on {}", hostname());
-    let registered = session
-        .client
+    let registered = match session
+        .device_client()
         .register_existing_device(keypair, &description)
-        .await?;
+        .await
+    {
+        Ok(r) => r,
+        Err(sendsafely::Error::UnsupportedWithOAuth(_)) => {
+            return Err(EngineError::DeviceNeedsApiKey);
+        }
+        Err(e) => return Err(e.into()),
+    };
     let key = registered.key;
     store.set(
         &session.profile_name,
@@ -269,6 +332,97 @@ pub async fn ensure_device(session: &mut Session, store: &dyn SecretStore) -> Re
     )?;
     session.device = Some(key);
     Ok(true)
+}
+
+/// Store an API key for an OAuth profile (unlocking trusted-device
+/// features), after verifying it belongs to the same account.
+///
+/// # Errors
+///
+/// * [`EngineError::Sdk`] if the key is rejected
+/// * [`EngineError::Task`] if it belongs to a different account
+pub async fn add_api_key(
+    session: &mut Session,
+    store: &dyn SecretStore,
+    api_key: &str,
+    api_secret: &Secret,
+) -> Result<()> {
+    let hmac = client_for(&session.profile, api_key, api_secret.expose())?;
+    let key_user = hmac.user_info().await?;
+    let oauth_user = session.client.user_info().await?;
+    if !key_user.email.eq_ignore_ascii_case(&oauth_user.email) {
+        return Err(EngineError::Task(format!(
+            "that API key belongs to {}, but you are signed in as {}",
+            key_user.email, oauth_user.email
+        )));
+    }
+    store.set(
+        &session.profile_name,
+        SecretKind::ApiKey,
+        &Secret::new(api_key),
+    )?;
+    store.set(&session.profile_name, SecretKind::ApiSecret, api_secret)?;
+    session.hmac = Some(hmac);
+    Ok(())
+}
+
+/// The result of [`unlock_with_password`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UnlockOutcome {
+    /// An API key was minted and stored; trusted-device features work now.
+    Unlocked,
+    /// An SMS code was sent; call again with the token and code.
+    TwoFactorRequired {
+        /// Validation token.
+        token: String,
+    },
+}
+
+/// Mint an API key with the account password (and SMS code when asked).
+///
+/// The key is stored alongside the OAuth tokens so trusted-device
+/// operations the server refuses under OAuth keep working. This is a
+/// one-time step per machine.
+///
+/// # Errors
+///
+/// * [`EngineError::Sdk`] for a wrong password or code
+pub async fn unlock_with_password(
+    session: &mut Session,
+    store: &dyn SecretStore,
+    email: &str,
+    password: &str,
+    two_factor: Option<(&str, &str)>,
+) -> Result<UnlockOutcome> {
+    let host = session.profile.host.clone();
+    match login_with_password(&host, email, password, two_factor).await? {
+        LoginOutcome::TwoFactorRequired { token } => Ok(UnlockOutcome::TwoFactorRequired { token }),
+        LoginOutcome::Credentials {
+            api_key,
+            api_secret,
+        } => {
+            add_api_key(session, store, &api_key, &api_secret).await?;
+            Ok(UnlockOutcome::Unlocked)
+        }
+    }
+}
+
+/// Sign out: revoke OAuth tokens (best effort), then forget the profile.
+///
+/// # Errors
+///
+/// * [`EngineError::Secret`] / [`EngineError::Config`] on storage failures
+pub async fn sign_out(
+    config: &mut Config,
+    session: &Session,
+    store: &dyn SecretStore,
+) -> Result<()> {
+    if let Some(oauth) = session.client.oauth_session()
+        && let Err(e) = oauth.sign_out(session.client.transport()).await
+    {
+        log::warn!("token revocation failed (tokens are deleted locally anyway): {e}");
+    }
+    remove_profile(config, &session.profile_name, store)
 }
 
 fn hostname() -> String {

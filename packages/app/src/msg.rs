@@ -50,6 +50,45 @@ pub enum Msg {
     LoggedIn(Result<Box<LoginInfo>, String>),
     /// Device registration finished (with the updated session).
     DeviceRegistered(Result<Box<Session>, String>),
+    /// The server refused device registration over OAuth; an API key is needed.
+    DeviceNeedsApiKey,
+    /// A browser sign-in started (URL ready, waiting for the browser).
+    BrowserLoginStarted(Result<Box<BrowserStart>, String>),
+    /// A browser sign-in finished.
+    BrowserLoggedIn(Result<Box<BrowserDone>, String>),
+    /// The unlock dialog's request finished.
+    Unlock(Result<UnlockResult, String>),
+}
+
+/// A browser sign-in in progress.
+#[derive(Debug)]
+pub struct BrowserStart {
+    /// Profile name.
+    pub name: String,
+    /// Profile.
+    pub profile: Profile,
+    /// The pending login (owns the loopback listener).
+    pub pending: sendsafely_tui_engine::PendingBrowserLogin,
+}
+
+/// A completed browser sign-in.
+#[derive(Debug)]
+pub struct BrowserDone {
+    /// Profile name.
+    pub name: String,
+    /// Profile.
+    pub profile: Profile,
+    /// Tokens and account.
+    pub login: sendsafely_tui_engine::BrowserLogin,
+}
+
+/// The unlock dialog's outcome.
+#[derive(Debug)]
+pub enum UnlockResult {
+    /// The API key is stored (updated session).
+    Unlocked(Box<Session>),
+    /// An SMS code is required.
+    TwoFactor(String),
 }
 
 /// Details of a finished send.

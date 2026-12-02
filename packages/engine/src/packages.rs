@@ -103,7 +103,10 @@ pub async fn open_package(
         return Ok(session.client.open_link(link).await?);
     }
     let device = session.device()?;
-    Ok(session.client.open_with_device(package_id, device).await?)
+    Ok(session
+        .device_client()
+        .open_with_device(package_id, device)
+        .await?)
 }
 
 /// Download every file of a package into `directory` (and the message into

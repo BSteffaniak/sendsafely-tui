@@ -7,8 +7,9 @@ use bmux_tui::text::{Line, Span};
 use sendsafely_tui_theme::{Tone, color};
 
 use super::modals::input;
-use crate::state::{App, LoginField};
+use crate::state::{App, LoginField, LoginMethod};
 use crate::ui;
+use sendsafely_tui_config::SecretBackend;
 
 const LOGO: [&str; 3] = [
     "╔═╗┌─┐┌┐┌┌┬┐╔═╗┌─┐┌─┐┌─┐┬ ┬ ┬",
@@ -16,6 +17,7 @@ const LOGO: [&str; 3] = [
     "╚═╝└─┘┘└┘─┴┘╚═╝┴ ┴└  └─┘┴─┘┴ ",
 ];
 
+#[allow(clippy::too_many_lines)] // one top-to-bottom layout reads best in one place
 pub fn render(app: &App, cx: &mut PaintCx<'_, '_>, full: Rect) {
     let theme = app.theme;
     let Some(form) = &app.login else { return };
@@ -47,14 +49,24 @@ pub fn render(app: &App, cx: &mut PaintCx<'_, '_>, full: Rect) {
     );
     y += 2;
 
+    if let Some(url) = form.browser_url.as_ref().filter(|_| form.busy) {
+        waiting(app, cx, inner, y, url);
+        return;
+    }
+
     let fields = [
+        (LoginField::Method, "Sign in with", None),
         (LoginField::Host, "Host", Some(&form.host)),
         (LoginField::ApiKey, "API key", Some(&form.api_key)),
         (LoginField::ApiSecret, "API secret", Some(&form.api_secret)),
         (LoginField::Profile, "Profile", Some(&form.profile)),
         (LoginField::Store, "Store secrets in", None),
     ];
+    let shown = LoginField::for_method(form.method);
     for (field, label, value) in fields {
+        if !shown.contains(&field) {
+            continue;
+        }
         let focused = form.focus == field;
         let label_style = if focused {
             theme.title().bg(bg)
@@ -73,36 +85,36 @@ pub fn render(app: &App, cx: &mut PaintCx<'_, '_>, full: Rect) {
         if let Some(v) = value {
             input(cx, field_area, v, &theme, focused && !form.busy, app.tick);
         } else {
-            {
-                let mut spans = vec![Span::styled("◀ ", theme.accent().bg(bg))];
-                for (i, backend) in [
-                    sendsafely_tui_config::SecretBackend::Keychain,
-                    sendsafely_tui_config::SecretBackend::Vault,
+            let options: Vec<(bool, &str)> = if field == LoginField::Method {
+                vec![
+                    (form.method == LoginMethod::Browser, "Browser (recommended)"),
+                    (form.method == LoginMethod::ApiKey, "API key"),
                 ]
-                .iter()
-                .enumerate()
-                {
-                    if i > 0 {
-                        spans.push(Span::styled("  ", Style::new().bg(bg)));
-                    }
-                    if *backend == form.store {
-                        spans.push(ui::badge(backend.label(), theme.badge(Tone::Info)));
-                    } else {
-                        spans.push(Span::styled(
-                            format!(" {} ", backend.label()),
-                            theme.muted().bg(bg),
-                        ));
-                    }
+            } else {
+                [SecretBackend::Keychain, SecretBackend::Vault]
+                    .iter()
+                    .map(|b| (*b == form.store, b.label()))
+                    .collect()
+            };
+            let mut spans = vec![Span::styled("◀ ", theme.accent().bg(bg))];
+            for (i, (selected, label)) in options.iter().enumerate() {
+                if i > 0 {
+                    spans.push(Span::styled("  ", Style::new().bg(bg)));
                 }
-                spans.push(Span::styled(" ▶", theme.accent().bg(bg)));
-                ui::put(
-                    cx,
-                    field_area.x,
-                    y,
-                    field_area.width,
-                    &Line::from_spans(spans),
-                );
+                if *selected {
+                    spans.push(ui::badge(label, theme.badge(Tone::Info)));
+                } else {
+                    spans.push(Span::styled(format!(" {label} "), theme.muted().bg(bg)));
+                }
             }
+            spans.push(Span::styled(" ▶", theme.accent().bg(bg)));
+            ui::put(
+                cx,
+                field_area.x,
+                y,
+                field_area.width,
+                &Line::from_spans(spans),
+            );
         }
         y += 2;
     }
@@ -131,7 +143,11 @@ pub fn render(app: &App, cx: &mut PaintCx<'_, '_>, full: Rect) {
         inner.x,
         inner.bottom().saturating_sub(2),
         inner.width,
-        "Create an API key in SendSafely → Profile → API Keys,",
+        if form.method == LoginMethod::Browser {
+            "Your browser opens SendSafely's sign-in page (SSO works too)."
+        } else {
+            "Create an API key in SendSafely → Profile → API Keys."
+        },
         theme.muted().bg(bg),
     );
     ui::put_str(
@@ -139,7 +155,7 @@ pub fn render(app: &App, cx: &mut PaintCx<'_, '_>, full: Rect) {
         inner.x,
         inner.bottom().saturating_sub(1),
         inner.width,
-        "or sign in with email + password: ssafe login --password",
+        "No secrets are typed here; tokens go to your keychain or vault.",
         theme.muted().bg(bg),
     );
     ui::key_hints(
@@ -153,5 +169,67 @@ pub fn render(app: &App, cx: &mut PaintCx<'_, '_>, full: Rect) {
         ],
         &theme,
         color(theme.bg),
+    );
+}
+
+fn waiting(app: &App, cx: &mut PaintCx<'_, '_>, inner: Rect, mut y: u16, url: &str) {
+    let theme = app.theme;
+    let bg = color(theme.overlay);
+    let line = theme.gradient_text(
+        &format!(
+            "{}  Finish signing in in your browser",
+            ui::spinner(app.tick)
+        ),
+        Style::new().bg(bg).add_modifier(Modifier::BOLD),
+    );
+    let w = ui::line_width(&line);
+    ui::put(cx, inner.x + inner.width.saturating_sub(w) / 2, y, w, &line);
+    y += 2;
+    for text in [
+        "A SendSafely sign-in page opened in your default browser.",
+        "Approve access there; this screen continues on its own.",
+    ] {
+        let tw = ui::width_of(text);
+        ui::put_str(
+            cx,
+            inner.x + inner.width.saturating_sub(tw) / 2,
+            y,
+            tw,
+            text,
+            theme.text().bg(bg),
+        );
+        y += 1;
+    }
+    y += 1;
+    ui::section(
+        cx,
+        inner.x,
+        y,
+        inner.width,
+        "IF NOTHING OPENED, VISIT",
+        &theme,
+        bg,
+    );
+    y += 1;
+    let raised = color(theme.raised);
+    ui::fill(
+        cx,
+        Rect::new(inner.x, y, inner.width, 1),
+        Style::new().bg(raised),
+    );
+    ui::put_str(
+        cx,
+        inner.x + 1,
+        y,
+        inner.width.saturating_sub(2),
+        &ui::ellipsize_middle(url, usize::from(inner.width.saturating_sub(2))),
+        theme.accent().bg(raised),
+    );
+    ui::key_hints(
+        cx,
+        Rect::new(inner.x, inner.bottom().saturating_sub(1), inner.width, 1),
+        &[("c", "copy URL"), ("esc", "cancel")],
+        &theme,
+        bg,
     );
 }

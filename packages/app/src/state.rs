@@ -320,9 +320,20 @@ impl ComposeState {
     }
 }
 
+/// How to sign in from the login screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoginMethod {
+    /// OAuth in the browser (default).
+    Browser,
+    /// Paste an API key and secret.
+    ApiKey,
+}
+
 /// Fields of the login form.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LoginField {
+    /// Sign-in method.
+    Method,
     /// SendSafely host.
     Host,
     /// API key.
@@ -337,13 +348,25 @@ pub enum LoginField {
 
 impl LoginField {
     /// In tab order.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
+        Self::Method,
         Self::Host,
         Self::ApiKey,
         Self::ApiSecret,
         Self::Profile,
         Self::Store,
     ];
+
+    /// Fields shown for a method, in tab order.
+    #[must_use]
+    pub fn for_method(method: LoginMethod) -> Vec<Self> {
+        Self::ALL
+            .into_iter()
+            .filter(|f| {
+                method == LoginMethod::ApiKey || !matches!(f, Self::ApiKey | Self::ApiSecret)
+            })
+            .collect()
+    }
 }
 
 /// The first-run login screen.
@@ -359,6 +382,10 @@ pub struct LoginForm {
     pub profile: TextField,
     /// Chosen secret store.
     pub store: SecretBackend,
+    /// Sign-in method.
+    pub method: LoginMethod,
+    /// The browser sign-in URL while waiting for the browser.
+    pub browser_url: Option<String>,
     /// Focused field.
     pub focus: LoginField,
     /// Submitting.
@@ -378,7 +405,64 @@ impl LoginForm {
             api_secret: TextField::secret("API secret"),
             profile: TextField::new("default").with_value("default"),
             store: SecretBackend::Keychain,
-            focus: LoginField::ApiKey,
+            method: LoginMethod::Browser,
+            browser_url: None,
+            focus: LoginField::Method,
+            busy: false,
+            error: None,
+        }
+    }
+}
+
+/// Steps of the trusted-device unlock dialog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UnlockStep {
+    /// Enter the account password.
+    Password,
+    /// Enter the SMS code.
+    TwoFactor {
+        /// Validation token.
+        token: String,
+    },
+    /// Paste an existing API key instead.
+    Paste,
+}
+
+/// The one-time "unlock trusted-device features" dialog (OAuth profiles).
+#[derive(Debug, Clone)]
+pub struct UnlockState {
+    /// Current step.
+    pub step: UnlockStep,
+    /// Account email.
+    pub email: String,
+    /// Password.
+    pub password: TextField,
+    /// SMS code.
+    pub code: TextField,
+    /// Pasted API key.
+    pub api_key: TextField,
+    /// Pasted API secret.
+    pub api_secret: TextField,
+    /// Which paste field is focused (0 = key, 1 = secret).
+    pub paste_focus: usize,
+    /// Working.
+    pub busy: bool,
+    /// Last error.
+    pub error: Option<String>,
+}
+
+impl UnlockState {
+    /// A fresh dialog.
+    #[must_use]
+    pub fn new(email: String) -> Self {
+        Self {
+            step: UnlockStep::Password,
+            email,
+            password: TextField::secret("SendSafely password"),
+            code: TextField::new("6-digit code"),
+            api_key: TextField::new("API key"),
+            api_secret: TextField::secret("API secret"),
+            paste_focus: 0,
             busy: false,
             error: None,
         }
@@ -415,6 +499,8 @@ pub enum Action {
     Theme,
     /// Register this device.
     RegisterDevice,
+    /// Add an API key to an OAuth sign-in (trusted-device features).
+    UnlockDevice,
     /// Show help.
     Help,
     /// Quit.
@@ -423,7 +509,7 @@ pub enum Action {
 
 impl Action {
     /// Palette entries in order.
-    pub const PALETTE: [Self; 15] = [
+    pub const PALETTE: [Self; 16] = [
         Self::Compose,
         Self::Download,
         Self::CopyLink,
@@ -437,6 +523,7 @@ impl Action {
         Self::GoTo(Tab::Transfers),
         Self::Theme,
         Self::RegisterDevice,
+        Self::UnlockDevice,
         Self::Help,
         Self::Quit,
     ];
@@ -458,6 +545,7 @@ impl Action {
             Self::GoTo(Tab::Transfers) => ("Go to Transfers", "5"),
             Self::Theme => ("Cycle color theme", "t"),
             Self::RegisterDevice => ("Register this device", ""),
+            Self::UnlockDevice => ("Unlock trusted-device features (add API key)", ""),
             Self::Help => ("Keyboard shortcuts", "?"),
             Self::Quit => ("Quit", "q"),
         }
@@ -482,6 +570,8 @@ pub enum Modal {
     Compose(Box<ComposeState>),
     /// Paste a secure link.
     OpenLink(TextField),
+    /// Unlock trusted-device features for an OAuth profile.
+    Unlock(Box<UnlockState>),
     /// A package was sent.
     Sent {
         /// The link (secret).

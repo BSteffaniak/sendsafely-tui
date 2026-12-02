@@ -144,7 +144,7 @@ pub struct Outgoing {
 
 /// Send a package, streaming progress.
 pub fn send(session: &Session, hub: &Hub, transfer: u64, outgoing: Outgoing) -> Command<Msg> {
-    let client = session.client.clone();
+    let session = session.clone();
     let hub = Arc::clone(hub);
     Command::concurrent(async move {
         let result = async {
@@ -180,7 +180,10 @@ pub fn send(session: &Session, hub: &Hub, transfer: u64, outgoing: Outgoing) -> 
                 request = request.message(outgoing.message.clone());
             }
             request.finalize.notify_recipients = outgoing.notify;
-            let outcome = client.send(request).await.map_err(|e| e.to_string())?;
+            let outcome = session
+                .send_package(request)
+                .await
+                .map_err(|e| e.to_string())?;
             drop(prepared);
             Ok(SentInfo {
                 link: outcome.link,
@@ -276,19 +279,116 @@ pub fn login(name: String, profile: Profile, api_key: String, api_secret: Secret
     })
 }
 
+fn store_for(
+    backend: SecretBackend,
+) -> Result<std::sync::Arc<dyn sendsafely_tui_secrets::SecretStore>, String> {
+    let dir = sendsafely_tui_config::config_dir().map_err(|e| e.to_string())?;
+    Ok(sendsafely_tui_secrets::open(backend, &dir))
+}
+
 /// Register this machine as a trusted device.
 pub fn register_device(session: &Session, backend: SecretBackend) -> Command<Msg> {
     let mut session = session.clone();
     Command::start_if_idle(CommandKey::new("device"), async move {
+        let store = match store_for(backend) {
+            Ok(s) => s,
+            Err(e) => return Some(Msg::DeviceRegistered(Err(e))),
+        };
+        Some(match ensure_device(&mut session, store.as_ref()).await {
+            Ok(_) => Msg::DeviceRegistered(Ok(Box::new(session))),
+            Err(sendsafely_tui_engine::EngineError::DeviceNeedsApiKey) => Msg::DeviceNeedsApiKey,
+            Err(e) => Msg::DeviceRegistered(Err(e.to_string())),
+        })
+    })
+}
+
+/// Start a browser sign-in: discover, bind the loopback listener, build the URL.
+pub fn begin_browser(name: String, profile: Profile) -> Command<Msg> {
+    Command::replace(CommandKey::new("login"), async move {
+        let result = sendsafely_tui_engine::begin_browser_login(&profile, true)
+            .await
+            .map(|pending| {
+                Box::new(crate::msg::BrowserStart {
+                    name,
+                    profile,
+                    pending,
+                })
+            })
+            .map_err(|e| e.to_string());
+        Some(Msg::BrowserLoginStarted(result))
+    })
+}
+
+/// Wait for the browser to return.
+pub fn wait_browser(start: crate::msg::BrowserStart) -> Command<Msg> {
+    Command::replace(CommandKey::new("login"), async move {
+        let crate::msg::BrowserStart {
+            name,
+            profile,
+            pending,
+        } = start;
+        let result = pending
+            .wait()
+            .await
+            .map(|login| {
+                Box::new(crate::msg::BrowserDone {
+                    name,
+                    profile,
+                    login,
+                })
+            })
+            .map_err(|e| e.to_string());
+        Some(Msg::BrowserLoggedIn(result))
+    })
+}
+
+/// Mint and store an API key with the password (unlock dialog).
+pub fn unlock_password(
+    session: &Session,
+    email: String,
+    password: Secret,
+    two_factor: Option<(String, String)>,
+) -> Command<Msg> {
+    let mut session = session.clone();
+    Command::replace(CommandKey::new("unlock"), async move {
         let result = async {
-            let dir = sendsafely_tui_config::config_dir().map_err(|e| e.to_string())?;
-            let store = sendsafely_tui_secrets::open(backend, &dir);
-            ensure_device(&mut session, store.as_ref())
-                .await
-                .map_err(|e| e.to_string())?;
-            Ok(Box::new(session))
+            let store = store_for(session.profile.secret_store)?;
+            let tf = two_factor.as_ref().map(|(t, c)| (t.as_str(), c.as_str()));
+            match sendsafely_tui_engine::unlock_with_password(
+                &mut session,
+                store.as_ref(),
+                &email,
+                password.expose(),
+                tf,
+            )
+            .await
+            .map_err(|e| e.to_string())?
+            {
+                sendsafely_tui_engine::UnlockOutcome::Unlocked => {
+                    Ok(crate::msg::UnlockResult::Unlocked(Box::new(session)))
+                }
+                sendsafely_tui_engine::UnlockOutcome::TwoFactorRequired { token } => {
+                    Ok(crate::msg::UnlockResult::TwoFactor(token))
+                }
+            }
         }
         .await;
-        Some(Msg::DeviceRegistered(result))
+        Some(Msg::Unlock(result))
+    })
+}
+
+/// Store a pasted API key (unlock dialog).
+pub fn unlock_paste(session: &Session, api_key: String, api_secret: Secret) -> Command<Msg> {
+    let mut session = session.clone();
+    Command::replace(CommandKey::new("unlock"), async move {
+        let result = async {
+            let store = store_for(session.profile.secret_store)?;
+            sendsafely_tui_engine::add_api_key(&mut session, store.as_ref(), &api_key, &api_secret)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(crate::msg::UnlockResult::Unlocked(Box::new(session)))
+        }
+        .await;
+        Some(Msg::Unlock(result))
     })
 }
