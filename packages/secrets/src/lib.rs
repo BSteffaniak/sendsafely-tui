@@ -152,7 +152,7 @@ pub trait SecretStore: Send + Sync {
 
 /// Open the store for a backend. `config_dir` hosts the vault file.
 #[must_use]
-pub fn open(backend: SecretBackend, config_dir: PathBuf) -> Box<dyn SecretStore> {
+pub fn open(backend: SecretBackend, config_dir: &std::path::Path) -> Box<dyn SecretStore> {
     match backend {
         SecretBackend::Keychain => Box::new(KeychainStore),
         SecretBackend::Vault => Box::new(VaultStore::new(config_dir.join("vault"))),

@@ -1,0 +1,44 @@
+[package]
+authors.workspace    = true
+categories           = ["command-line-utilities", "command-line-interface"]
+description          = "The ssafe full-screen terminal UI for SendSafely, built on bmux"
+edition.workspace    = true
+keywords             = ["sendsafely", "tui", "bmux", "encryption"]
+license.workspace    = true
+name                 = "sendsafely_tui_app"
+readme.workspace     = true
+repository.workspace = true
+version.workspace    = true
+
+[dependencies]
+bmux_clipboard         = { workspace = true }
+bmux_keyboard          = { workspace = true }
+bmux_tui               = { workspace = true, features = ["terminal-io"] }
+bmux_tui_components    = { workspace = true, features = ["uniform-list"] }
+bmux_tui_runtime       = { workspace = true, features = ["terminal-io"] }
+log                    = { workspace = true }
+sendsafely             = { workspace = true, features = ["switchy"] }
+sendsafely_tui_config  = { workspace = true }
+sendsafely_tui_engine  = { workspace = true }
+sendsafely_tui_secrets = { workspace = true }
+sendsafely_tui_theme   = { workspace = true }
+switchy_async          = { workspace = true, features = ["sync", "time"] }
+thiserror              = { workspace = true }
+zeroize                = { workspace = true }
+
+[features]
+default = []
+
+fail-on-warnings = [
+    "bmux_clipboard/fail-on-warnings",
+    "bmux_keyboard/fail-on-warnings",
+    "bmux_tui/fail-on-warnings",
+    "bmux_tui_components/fail-on-warnings",
+    "bmux_tui_runtime/fail-on-warnings",
+    "sendsafely/fail-on-warnings",
+    "sendsafely_tui_config/fail-on-warnings",
+    "sendsafely_tui_engine/fail-on-warnings",
+    "sendsafely_tui_secrets/fail-on-warnings",
+    "sendsafely_tui_theme/fail-on-warnings",
+    "switchy_async/fail-on-warnings",
+]

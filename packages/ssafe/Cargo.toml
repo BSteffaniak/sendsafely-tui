@@ -1,0 +1,23 @@
+[package]
+authors.workspace    = true
+categories           = ["command-line-utilities"]
+description          = "ssafe: end-to-end encrypted SendSafely transfers from your terminal"
+edition.workspace    = true
+keywords             = ["sendsafely", "cli", "tui", "encryption"]
+license.workspace    = true
+name                 = "ssafe"
+readme.workspace     = true
+repository.workspace = true
+version.workspace    = true
+
+[[bin]]
+name = "ssafe"
+path = "src/main.rs"
+
+[dependencies]
+sendsafely_tui_cli = { workspace = true }
+
+[features]
+default = []
+
+fail-on-warnings = ["sendsafely_tui_cli/fail-on-warnings"]

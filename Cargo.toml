@@ -12,6 +12,8 @@ version    = "0.1.0"
 
 [workspace.dependencies]
 # Internal
+sendsafely_tui_app           = { version = "0.1.0", default-features = false, path = "packages/app" }
+sendsafely_tui_cli           = { version = "0.1.0", default-features = false, path = "packages/cli" }
 sendsafely_tui_config        = { version = "0.1.0", default-features = false, path = "packages/config" }
 sendsafely_tui_config_models = { version = "0.1.0", default-features = false, path = "packages/config/models" }
 sendsafely_tui_engine        = { version = "0.1.0", default-features = false, path = "packages/engine" }

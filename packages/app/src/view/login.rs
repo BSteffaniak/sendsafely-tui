@@ -1,0 +1,157 @@
+//! The first-run login screen.
+
+use bmux_tui::geometry::Rect;
+use bmux_tui::paint::PaintCx;
+use bmux_tui::style::{Modifier, Style};
+use bmux_tui::text::{Line, Span};
+use sendsafely_tui_theme::{Tone, color};
+
+use super::modals::input;
+use crate::state::{App, LoginField};
+use crate::ui;
+
+const LOGO: [&str; 3] = [
+    "╔═╗┌─┐┌┐┌┌┬┐╔═╗┌─┐┌─┐┌─┐┬ ┬ ┬",
+    "╚═╗├┤ │││ ││╚═╗├─┤├┤ ├┤ │ └┬┘",
+    "╚═╝└─┘┘└┘─┴┘╚═╝┴ ┴└  └─┘┴─┘┴ ",
+];
+
+pub fn render(app: &App, cx: &mut PaintCx<'_, '_>, full: Rect) {
+    let theme = app.theme;
+    let Some(form) = &app.login else { return };
+    let card = ui::center(
+        full,
+        72.min(full.width.saturating_sub(2)),
+        26.min(full.height),
+    );
+    ui::shadow(cx, card, &theme);
+    let bg = color(theme.overlay);
+    let inner = ui::panel(cx, card, &theme, None, true, bg);
+
+    let mut y = inner.y;
+    for l in LOGO {
+        let line = theme.gradient_text(l, Style::new().bg(bg).add_modifier(Modifier::BOLD));
+        let w = ui::line_width(&line);
+        ui::put(cx, inner.x + inner.width.saturating_sub(w) / 2, y, w, &line);
+        y += 1;
+    }
+    let tagline = "end-to-end encrypted file transfer, in your terminal";
+    let tw = ui::width_of(tagline);
+    ui::put_str(
+        cx,
+        inner.x + inner.width.saturating_sub(tw) / 2,
+        y,
+        tw,
+        tagline,
+        theme.muted().bg(bg).add_modifier(Modifier::ITALIC),
+    );
+    y += 2;
+
+    let fields = [
+        (LoginField::Host, "Host", Some(&form.host)),
+        (LoginField::ApiKey, "API key", Some(&form.api_key)),
+        (LoginField::ApiSecret, "API secret", Some(&form.api_secret)),
+        (LoginField::Profile, "Profile", Some(&form.profile)),
+        (LoginField::Store, "Store secrets in", None),
+    ];
+    for (field, label, value) in fields {
+        let focused = form.focus == field;
+        let label_style = if focused {
+            theme.title().bg(bg)
+        } else {
+            theme.muted().bg(bg)
+        };
+        ui::put_str(
+            cx,
+            inner.x,
+            y,
+            18,
+            &format!("{}{label}", if focused { "▸ " } else { "  " }),
+            label_style,
+        );
+        let field_area = Rect::new(inner.x + 18, y, inner.width.saturating_sub(18), 1);
+        if let Some(v) = value {
+            input(cx, field_area, v, &theme, focused && !form.busy, app.tick);
+        } else {
+            {
+                let mut spans = vec![Span::styled("◀ ", theme.accent().bg(bg))];
+                for (i, backend) in [
+                    sendsafely_tui_config::SecretBackend::Keychain,
+                    sendsafely_tui_config::SecretBackend::Vault,
+                ]
+                .iter()
+                .enumerate()
+                {
+                    if i > 0 {
+                        spans.push(Span::styled("  ", Style::new().bg(bg)));
+                    }
+                    if *backend == form.store {
+                        spans.push(ui::badge(backend.label(), theme.badge(Tone::Info)));
+                    } else {
+                        spans.push(Span::styled(
+                            format!(" {} ", backend.label()),
+                            theme.muted().bg(bg),
+                        ));
+                    }
+                }
+                spans.push(Span::styled(" ▶", theme.accent().bg(bg)));
+                ui::put(
+                    cx,
+                    field_area.x,
+                    y,
+                    field_area.width,
+                    &Line::from_spans(spans),
+                );
+            }
+        }
+        y += 2;
+    }
+
+    if form.busy {
+        let msg = format!("{}  verifying credentials…", ui::spinner(app.tick));
+        ui::put_str(cx, inner.x + 2, y, inner.width, &msg, theme.accent().bg(bg));
+    } else if let Some(error) = &form.error {
+        for (i, l) in ui::wrap(error, usize::from(inner.width.saturating_sub(4)))
+            .iter()
+            .take(2)
+            .enumerate()
+        {
+            ui::put_str(
+                cx,
+                inner.x + 2,
+                y + u16::try_from(i).unwrap_or(0),
+                inner.width,
+                l,
+                theme.tone_text(Tone::Error).bg(bg),
+            );
+        }
+    }
+    ui::put_str(
+        cx,
+        inner.x,
+        inner.bottom().saturating_sub(2),
+        inner.width,
+        "Create an API key in SendSafely → Profile → API Keys,",
+        theme.muted().bg(bg),
+    );
+    ui::put_str(
+        cx,
+        inner.x,
+        inner.bottom().saturating_sub(1),
+        inner.width,
+        "or sign in with email + password: ssafe login --password",
+        theme.muted().bg(bg),
+    );
+    ui::key_hints(
+        cx,
+        Rect::new(full.x, full.bottom().saturating_sub(1), full.width, 1),
+        &[
+            ("tab", "next field"),
+            ("⏎", "continue / sign in"),
+            ("← →", "choose store"),
+            ("ctrl-c", "quit"),
+        ],
+        &theme,
+        color(theme.bg),
+    );
+}

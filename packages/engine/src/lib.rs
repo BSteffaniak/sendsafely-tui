@@ -17,7 +17,7 @@ mod upload;
 
 pub use error::EngineError;
 pub use packages::{
-    PackageRef, download_package, newest_active, open_package, pop, resolve_package,
+    FileProgress, PackageRef, download_package, newest_active, open_package, pop, resolve_package,
 };
 pub use session::{
     LoginOutcome, Session, SsClient, client_for, ensure_device, login_with_api_key,

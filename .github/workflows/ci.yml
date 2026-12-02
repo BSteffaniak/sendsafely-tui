@@ -1,0 +1,59 @@
+name: CI
+
+on:
+    push:
+        branches: [master]
+    pull_request:
+
+concurrency:
+    group: ci-${{ github.ref }}
+    cancel-in-progress: true
+
+env:
+    CARGO_TERM_COLOR: always
+
+jobs:
+    check:
+        name: Lint and test (${{ matrix.os }})
+        runs-on: ${{ matrix.os }}
+        strategy:
+            fail-fast: false
+            matrix:
+                os: [ubuntu-latest, macos-latest]
+        steps:
+            # sendsafely-rs is a sibling path dependency until it is pushed.
+            - uses: actions/checkout@v4
+              with:
+                  path: sendsafely-tui
+            - uses: actions/checkout@v4
+              with:
+                  repository: BSteffaniak/sendsafely-rs
+                  path: sendsafely-rs
+            - uses: DeterminateSystems/nix-installer-action@v16
+            - uses: DeterminateSystems/magic-nix-cache-action@v8
+
+            - name: Clippy
+              working-directory: sendsafely-tui
+              run: nix develop --command cargo clippy --workspace --all-targets -- -D warnings
+
+            - name: Tests
+              working-directory: sendsafely-tui
+              run: nix develop --command cargo nextest run --no-fail-fast
+
+            - name: Formatting
+              working-directory: sendsafely-tui
+              run: |
+                  nix develop --command cargo fmt --all -- --check
+                  nix develop --command taplo fmt --check
+
+            - name: Unused dependencies
+              working-directory: sendsafely-tui
+              run: nix develop --command cargo machete --with-metadata
+
+            - name: Workspace dependency policy
+              working-directory: sendsafely-tui
+              run: nix develop --command bash scripts/check-workspace-dependencies.sh
+
+            - name: cargo-deny
+              working-directory: sendsafely-tui
+              run: nix develop --command cargo deny check

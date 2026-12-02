@@ -9,7 +9,7 @@
 //! Every built-in theme keeps body text at WCAG AA contrast (≥ 4.5:1)
 //! against its background; a test enforces it.
 
-use bmux_color::Rgb;
+pub use bmux_color::Rgb;
 use bmux_tui::gradient::{ColorGradient, gradient_line};
 use bmux_tui::style::{Color, Modifier, Style};
 use bmux_tui::text::Line;
@@ -331,7 +331,10 @@ mod tests {
                 ((v + 0.055) / 1.055).powf(2.4)
             }
         };
-        0.2126 * channel(c.r) + 0.7152 * channel(c.g) + 0.0722 * channel(c.b)
+        0.2126f64.mul_add(
+            channel(c.r),
+            0.7152f64.mul_add(channel(c.g), 0.0722 * channel(c.b)),
+        )
     }
 
     fn contrast(a: Rgb, b: Rgb) -> f64 {

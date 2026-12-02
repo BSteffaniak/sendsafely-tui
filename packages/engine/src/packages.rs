@@ -9,6 +9,9 @@ use sendsafely::{
 
 use crate::{EngineError, Result, Session};
 
+/// Per-file progress: `(file index, event)`.
+pub type FileProgress = std::sync::Arc<dyn Fn(usize, &sendsafely::TransferEvent) + Send + Sync>;
+
 /// A user-supplied package reference.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PackageRef {
@@ -116,7 +119,7 @@ pub async fn download_package(
     handle: &PackageHandle,
     directory: &Path,
     save_message: bool,
-    progress: Option<std::sync::Arc<dyn Fn(usize, &sendsafely::TransferEvent) + Send + Sync>>,
+    progress: Option<FileProgress>,
 ) -> Result<Vec<PathBuf>> {
     std::fs::create_dir_all(directory)?;
     let mut written = Vec::new();
@@ -135,12 +138,13 @@ pub async fn download_package(
             .await?;
         written.push(sink.destination().to_path_buf());
     }
-    if save_message && handle.package().package_contains_message {
-        if let Some(message) = session.client.read_message(handle).await? {
-            let path = directory.join(format!("secure-message-{}.txt", handle.id()));
-            std::fs::write(&path, message)?;
-            written.push(path);
-        }
+    if save_message
+        && handle.package().package_contains_message
+        && let Some(message) = session.client.read_message(handle).await?
+    {
+        let path = directory.join(format!("secure-message-{}.txt", handle.id()));
+        std::fs::write(&path, message)?;
+        written.push(path);
     }
     Ok(written)
 }
@@ -161,7 +165,7 @@ pub fn newest_active(packages: &[PackageSummary]) -> Option<&PackageSummary> {
 pub async fn pop(
     session: &Session,
     directory: &Path,
-    progress: Option<std::sync::Arc<dyn Fn(usize, &sendsafely::TransferEvent) + Send + Sync>>,
+    progress: Option<FileProgress>,
 ) -> Result<(PackageId, Vec<PathBuf>)> {
     let packages = session.client.all_packages(PackageListKind::Sent).await?;
     let newest = newest_active(&packages)

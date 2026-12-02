@@ -1,0 +1,44 @@
+[package]
+authors.workspace    = true
+categories           = ["command-line-utilities"]
+description          = "The ssafe command line: scriptable SendSafely commands plus the TUI launcher"
+edition.workspace    = true
+keywords             = ["sendsafely", "cli", "encryption"]
+license.workspace    = true
+name                 = "sendsafely_tui_cli"
+readme.workspace     = true
+repository.workspace = true
+version.workspace    = true
+
+[dependencies]
+anyhow                 = { workspace = true }
+clap                   = { workspace = true }
+pretty_env_logger      = { workspace = true }
+sendsafely             = { workspace = true, features = ["switchy"] }
+sendsafely_tui_app     = { workspace = true }
+sendsafely_tui_config  = { workspace = true }
+sendsafely_tui_engine  = { workspace = true }
+sendsafely_tui_secrets = { workspace = true }
+sendsafely_tui_theme   = { workspace = true }
+serde_json             = { workspace = true }
+
+# The native switchy executor everywhere except Windows, which keeps the
+# Tokio backend (as bmux does).
+[target.'cfg(not(windows))'.dependencies]
+switchy_async = { workspace = true, features = ["native", "sync", "time"] }
+
+[target.'cfg(windows)'.dependencies]
+switchy_async = { workspace = true, features = ["sync", "time", "tokio"] }
+
+[features]
+default = []
+
+fail-on-warnings = [
+    "sendsafely/fail-on-warnings",
+    "sendsafely_tui_app/fail-on-warnings",
+    "sendsafely_tui_config/fail-on-warnings",
+    "sendsafely_tui_engine/fail-on-warnings",
+    "sendsafely_tui_secrets/fail-on-warnings",
+    "sendsafely_tui_theme/fail-on-warnings",
+    "switchy_async/fail-on-warnings",
+]
