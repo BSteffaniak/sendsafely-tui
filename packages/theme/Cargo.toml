@@ -1,0 +1,20 @@
+[package]
+authors.workspace    = true
+categories           = ["command-line-interface"]
+description          = "Color themes for the ssafe TUI"
+edition.workspace    = true
+keywords             = ["sendsafely", "tui", "theme"]
+license.workspace    = true
+name                 = "sendsafely_tui_theme"
+readme.workspace     = true
+repository.workspace = true
+version.workspace    = true
+
+[dependencies]
+bmux_color = { workspace = true }
+bmux_tui   = { workspace = true }
+
+[features]
+default = []
+
+fail-on-warnings = ["bmux_color/fail-on-warnings", "bmux_tui/fail-on-warnings"]

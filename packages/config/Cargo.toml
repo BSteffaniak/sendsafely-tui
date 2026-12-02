@@ -1,0 +1,25 @@
+[package]
+authors.workspace    = true
+categories           = ["config"]
+description          = "Loads and saves the ssafe configuration file"
+edition.workspace    = true
+keywords             = ["sendsafely", "config"]
+license.workspace    = true
+name                 = "sendsafely_tui_config"
+readme.workspace     = true
+repository.workspace = true
+version.workspace    = true
+
+[dependencies]
+dirs                         = { workspace = true }
+sendsafely_tui_config_models = { workspace = true }
+thiserror                    = { workspace = true }
+toml                         = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[features]
+default = []
+
+fail-on-warnings = ["sendsafely_tui_config_models/fail-on-warnings"]

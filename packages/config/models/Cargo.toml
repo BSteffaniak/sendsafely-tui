@@ -1,0 +1,22 @@
+[package]
+authors.workspace    = true
+categories           = ["config"]
+description          = "Configuration types for ssafe (profiles, preferences)"
+edition.workspace    = true
+keywords             = ["sendsafely", "config"]
+license.workspace    = true
+name                 = "sendsafely_tui_config_models"
+readme.workspace     = true
+repository.workspace = true
+version.workspace    = true
+
+[dependencies]
+serde = { workspace = true }
+
+[dev-dependencies]
+toml = { workspace = true }
+
+[features]
+default = []
+
+fail-on-warnings = []

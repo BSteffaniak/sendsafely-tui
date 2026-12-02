@@ -1,0 +1,34 @@
+[package]
+authors.workspace    = true
+categories           = ["command-line-utilities"]
+description          = "Application services shared by the ssafe CLI and TUI"
+edition.workspace    = true
+keywords             = ["sendsafely", "engine"]
+license.workspace    = true
+name                 = "sendsafely_tui_engine"
+readme.workspace     = true
+repository.workspace = true
+version.workspace    = true
+
+[dependencies]
+log                    = { workspace = true }
+sendsafely             = { workspace = true, features = ["switchy"] }
+sendsafely_tui_config  = { workspace = true }
+sendsafely_tui_secrets = { workspace = true }
+switchy_async          = { workspace = true, features = ["sync"] }
+tempfile               = { workspace = true }
+thiserror              = { workspace = true }
+zip                    = { workspace = true }
+
+[dev-dependencies]
+sendsafely = { workspace = true, features = ["switchy", "testing"] }
+
+[features]
+default = []
+
+fail-on-warnings = [
+    "sendsafely/fail-on-warnings",
+    "sendsafely_tui_config/fail-on-warnings",
+    "sendsafely_tui_secrets/fail-on-warnings",
+    "switchy_async/fail-on-warnings",
+]

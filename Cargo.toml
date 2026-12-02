@@ -1,0 +1,78 @@
+[workspace]
+members  = ["packages/*", "packages/config/models"]
+resolver = "3"
+
+[workspace.package]
+authors    = ["Braden Steffaniak"]
+edition    = "2024"
+license    = "MPL-2.0"
+readme     = "README.md"
+repository = "https://github.com/BSteffaniak/sendsafely-tui"
+version    = "0.1.0"
+
+[workspace.dependencies]
+# Internal
+sendsafely_tui_config        = { version = "0.1.0", default-features = false, path = "packages/config" }
+sendsafely_tui_config_models = { version = "0.1.0", default-features = false, path = "packages/config/models" }
+sendsafely_tui_engine        = { version = "0.1.0", default-features = false, path = "packages/engine" }
+sendsafely_tui_secrets       = { version = "0.1.0", default-features = false, path = "packages/secrets" }
+sendsafely_tui_theme         = { version = "0.1.0", default-features = false, path = "packages/theme" }
+
+# SendSafely SDK (local sibling checkout until sendsafely-rs is pushed; then git master)
+sendsafely = { version = "0.1.0", default-features = false, path = "../sendsafely-rs/packages/sendsafely" }
+
+# Upstream (git master until consumed from crates.io; Cargo.lock pins revisions)
+bmux_clipboard      = { git = "https://github.com/BSteffaniak/bmux", branch = "master", default-features = false }
+bmux_color          = { git = "https://github.com/BSteffaniak/bmux", branch = "master", default-features = false }
+bmux_keyboard       = { git = "https://github.com/BSteffaniak/bmux", branch = "master", default-features = false }
+bmux_tui            = { git = "https://github.com/BSteffaniak/bmux", branch = "master", default-features = false }
+bmux_tui_components = { git = "https://github.com/BSteffaniak/bmux", branch = "master", default-features = false }
+bmux_tui_runtime    = { git = "https://github.com/BSteffaniak/bmux", branch = "master", default-features = false }
+sshenv_vault        = { git = "https://github.com/BSteffaniak/sshenv", branch = "master", default-features = false }
+switchy_async       = { git = "https://github.com/MoosicBox/MoosicBox", branch = "master", default-features = false }
+
+# General
+anyhow = { version = "1.0.105", default-features = false, features = ["std"] }
+clap = { version = "4.6.10", default-features = false, features = [
+    "color",
+    "derive",
+    "env",
+    "error-context",
+    "help",
+    "std",
+    "suggestions",
+    "usage",
+] }
+dirs = { version = "7.0.0", default-features = false }
+keyring = { version = "4.2.0", default-features = true }
+log = { version = "0.4.35", default-features = false }
+pretty_env_logger = { version = "0.6.0", default-features = false }
+serde = { version = "1.0.229", default-features = false, features = [
+    "derive",
+    "std",
+] }
+serde_json = { version = "1.0.154", default-features = false, features = [
+    "std",
+] }
+tempfile = { version = "3.27.0", default-features = false }
+thiserror = { version = "2.0.21", default-features = false, features = ["std"] }
+toml = { version = "1.2.3", default-features = false, features = [
+    "parse",
+    "serde",
+    "display",
+    "std",
+] }
+zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
+
+[profile.release]
+codegen-units = 1
+lto           = "fat"
+opt-level     = 3
+strip         = "symbols"
+
+# sshenv pulls these switchy crates from crates.io; follow MoosicBox master so
+# they unify with the copies bmux uses.
+[patch.crates-io]
+switchy_age = { git = "https://github.com/MoosicBox/MoosicBox", branch = "master" }
+switchy_fs  = { git = "https://github.com/MoosicBox/MoosicBox", branch = "master" }
