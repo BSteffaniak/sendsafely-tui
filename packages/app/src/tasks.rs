@@ -305,17 +305,48 @@ pub fn register_device(session: &Session, backend: SecretBackend) -> Command<Msg
 /// Start a browser sign-in: discover, bind the loopback listener, build the URL.
 pub fn begin_browser(name: String, profile: Profile) -> Command<Msg> {
     Command::replace(CommandKey::new("login"), async move {
-        let result = sendsafely_tui_engine::begin_browser_login(&profile, true)
-            .await
-            .map(|pending| {
-                Box::new(crate::msg::BrowserStart {
+        Some(
+            match sendsafely_tui_engine::begin_browser_login(&profile, true).await {
+                Ok(pending) => Msg::BrowserLoginStarted(Ok(Box::new(crate::msg::BrowserStart {
                     name,
                     profile,
                     pending,
+                }))),
+                Err(sendsafely_tui_engine::EngineError::BrowserSignInUnavailable(why)) => {
+                    Msg::BrowserUnavailable(why)
+                }
+                Err(e) => Msg::BrowserLoginStarted(Err(e.to_string())),
+            },
+        )
+    })
+}
+
+/// Exchange email + password (+ SMS code) for API credentials.
+pub fn login_password(
+    host: String,
+    email: String,
+    password: Secret,
+    two_factor: Option<(String, String)>,
+) -> Command<Msg> {
+    Command::replace(CommandKey::new("login"), async move {
+        let tf = two_factor.as_ref().map(|(t, c)| (t.as_str(), c.as_str()));
+        let result =
+            sendsafely_tui_engine::login_with_password(&host, &email, password.expose(), tf)
+                .await
+                .map(|outcome| match outcome {
+                    sendsafely_tui_engine::LoginOutcome::Credentials {
+                        api_key,
+                        api_secret,
+                    } => crate::msg::PasswordStep::Credentials {
+                        api_key,
+                        api_secret,
+                    },
+                    sendsafely_tui_engine::LoginOutcome::TwoFactorRequired { token } => {
+                        crate::msg::PasswordStep::TwoFactor(token)
+                    }
                 })
-            })
-            .map_err(|e| e.to_string());
-        Some(Msg::BrowserLoginStarted(result))
+                .map_err(|e| e.to_string());
+        Some(Msg::PasswordLogin(result))
     })
 }
 

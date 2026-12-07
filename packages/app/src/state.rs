@@ -325,8 +325,32 @@ impl ComposeState {
 pub enum LoginMethod {
     /// OAuth in the browser (default).
     Browser,
+    /// Email + password (+ SMS code); mints an API key.
+    Password,
     /// Paste an API key and secret.
     ApiKey,
+}
+
+impl LoginMethod {
+    /// The next method (for ◀ ▶ cycling).
+    #[must_use]
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Browser => Self::Password,
+            Self::Password => Self::ApiKey,
+            Self::ApiKey => Self::Browser,
+        }
+    }
+
+    /// The previous method.
+    #[must_use]
+    pub const fn prev(self) -> Self {
+        match self {
+            Self::Browser => Self::ApiKey,
+            Self::Password => Self::Browser,
+            Self::ApiKey => Self::Password,
+        }
+    }
 }
 
 /// Fields of the login form.
@@ -336,6 +360,12 @@ pub enum LoginField {
     Method,
     /// SendSafely host.
     Host,
+    /// Account email (password sign-in).
+    Email,
+    /// Account password.
+    Password,
+    /// SMS code (after the server asks for one).
+    Code,
     /// API key.
     ApiKey,
     /// API secret.
@@ -348,22 +378,29 @@ pub enum LoginField {
 
 impl LoginField {
     /// In tab order.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 9] = [
         Self::Method,
         Self::Host,
+        Self::Email,
+        Self::Password,
+        Self::Code,
         Self::ApiKey,
         Self::ApiSecret,
         Self::Profile,
         Self::Store,
     ];
 
-    /// Fields shown for a method, in tab order.
+    /// Fields shown for a method, in tab order. The SMS code field appears
+    /// only after the server asks for it.
     #[must_use]
-    pub fn for_method(method: LoginMethod) -> Vec<Self> {
+    pub fn for_method(method: LoginMethod, awaiting_code: bool) -> Vec<Self> {
         Self::ALL
             .into_iter()
-            .filter(|f| {
-                method == LoginMethod::ApiKey || !matches!(f, Self::ApiKey | Self::ApiSecret)
+            .filter(|f| match f {
+                Self::Email | Self::Password => method == LoginMethod::Password,
+                Self::Code => method == LoginMethod::Password && awaiting_code,
+                Self::ApiKey | Self::ApiSecret => method == LoginMethod::ApiKey,
+                _ => true,
             })
             .collect()
     }
@@ -374,6 +411,14 @@ impl LoginField {
 pub struct LoginForm {
     /// Host.
     pub host: TextField,
+    /// Account email.
+    pub email: TextField,
+    /// Account password.
+    pub password: TextField,
+    /// SMS code.
+    pub code: TextField,
+    /// Pending two-factor validation token.
+    pub two_factor_token: Option<String>,
     /// API key.
     pub api_key: TextField,
     /// API secret.
@@ -401,6 +446,10 @@ impl LoginForm {
         Self {
             host: TextField::new("https://app.sendsafely.com")
                 .with_value(host.unwrap_or("https://app.sendsafely.com")),
+            email: TextField::new("you@example.com"),
+            password: TextField::secret("SendSafely password"),
+            code: TextField::new("6-digit code"),
+            two_factor_token: None,
             api_key: TextField::new("API key"),
             api_secret: TextField::secret("API secret"),
             profile: TextField::new("default").with_value("default"),

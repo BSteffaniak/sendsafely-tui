@@ -57,12 +57,15 @@ pub fn render(app: &App, cx: &mut PaintCx<'_, '_>, full: Rect) {
     let fields = [
         (LoginField::Method, "Sign in with", None),
         (LoginField::Host, "Host", Some(&form.host)),
+        (LoginField::Email, "Email", Some(&form.email)),
+        (LoginField::Password, "Password", Some(&form.password)),
+        (LoginField::Code, "SMS code", Some(&form.code)),
         (LoginField::ApiKey, "API key", Some(&form.api_key)),
         (LoginField::ApiSecret, "API secret", Some(&form.api_secret)),
         (LoginField::Profile, "Profile", Some(&form.profile)),
         (LoginField::Store, "Store secrets in", None),
     ];
-    let shown = LoginField::for_method(form.method);
+    let shown = LoginField::for_method(form.method, form.two_factor_token.is_some());
     for (field, label, value) in fields {
         if !shown.contains(&field) {
             continue;
@@ -77,17 +80,18 @@ pub fn render(app: &App, cx: &mut PaintCx<'_, '_>, full: Rect) {
             cx,
             inner.x,
             y,
-            18,
+            20,
             &format!("{}{label}", if focused { "▸ " } else { "  " }),
             label_style,
         );
-        let field_area = Rect::new(inner.x + 18, y, inner.width.saturating_sub(18), 1);
+        let field_area = Rect::new(inner.x + 20, y, inner.width.saturating_sub(20), 1);
         if let Some(v) = value {
             input(cx, field_area, v, &theme, focused && !form.busy, app.tick);
         } else {
             let options: Vec<(bool, &str)> = if field == LoginField::Method {
                 vec![
-                    (form.method == LoginMethod::Browser, "Browser (recommended)"),
+                    (form.method == LoginMethod::Browser, "Browser"),
+                    (form.method == LoginMethod::Password, "Password"),
                     (form.method == LoginMethod::ApiKey, "API key"),
                 ]
             } else {
@@ -143,10 +147,12 @@ pub fn render(app: &App, cx: &mut PaintCx<'_, '_>, full: Rect) {
         inner.x,
         inner.bottom().saturating_sub(2),
         inner.width,
-        if form.method == LoginMethod::Browser {
-            "Your browser opens SendSafely's sign-in page (SSO works too)."
-        } else {
-            "Create an API key in SendSafely → Profile → API Keys."
+        match form.method {
+            LoginMethod::Browser => "Your browser opens SendSafely's sign-in page (SSO works too).",
+            LoginMethod::Password => {
+                "ssafe creates an API key for this machine with your password."
+            }
+            LoginMethod::ApiKey => "Create an API key in SendSafely → Profile → API Keys.",
         },
         theme.muted().bg(bg),
     );
@@ -155,7 +161,11 @@ pub fn render(app: &App, cx: &mut PaintCx<'_, '_>, full: Rect) {
         inner.x,
         inner.bottom().saturating_sub(1),
         inner.width,
-        "No secrets are typed here; tokens go to your keychain or vault.",
+        if form.method == LoginMethod::Browser {
+            "No secrets are typed here; tokens go to your keychain or vault."
+        } else {
+            "Credentials go to your keychain or vault, never the config file."
+        },
         theme.muted().bg(bg),
     );
     ui::key_hints(

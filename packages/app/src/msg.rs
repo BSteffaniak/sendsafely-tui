@@ -58,6 +58,24 @@ pub enum Msg {
     BrowserLoggedIn(Result<Box<BrowserDone>, String>),
     /// The unlock dialog's request finished.
     Unlock(Result<UnlockResult, String>),
+    /// Browser sign-in is unavailable for this client (with the reason).
+    BrowserUnavailable(String),
+    /// Password sign-in produced credentials or asked for an SMS code.
+    PasswordLogin(Result<PasswordStep, String>),
+}
+
+/// The result of a password sign-in step.
+#[derive(Debug)]
+pub enum PasswordStep {
+    /// API credentials were issued.
+    Credentials {
+        /// API key.
+        api_key: String,
+        /// API secret.
+        api_secret: Secret,
+    },
+    /// An SMS code is required (validation token).
+    TwoFactor(String),
 }
 
 /// A browser sign-in in progress.

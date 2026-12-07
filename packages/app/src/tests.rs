@@ -171,7 +171,7 @@ fn tiny_terminals_degrade_gracefully() {
 fn login_defaults_to_browser_and_switches_methods() {
     let mut app = App::new(Config::default(), None, None);
     let text = screen(&mut app, 100, 32);
-    assert!(text.contains("Browser (recommended)"), "{text}");
+    assert!(text.contains("Browser"), "{text}");
     assert!(
         !text.contains("API secret"),
         "browser sign-in asks for no secrets"
@@ -179,9 +179,39 @@ fn login_defaults_to_browser_and_switches_methods() {
     let _ = app.on_event(&key(KeyCode::Right));
     assert_eq!(
         app.login.as_ref().unwrap().method,
+        crate::state::LoginMethod::Password
+    );
+    let text = screen(&mut app, 100, 32);
+    assert!(
+        text.contains("Email") && !text.contains("SMS code"),
+        "{text}"
+    );
+    let _ = app.on_event(&key(KeyCode::Right));
+    assert_eq!(
+        app.login.as_ref().unwrap().method,
         crate::state::LoginMethod::ApiKey
     );
     assert!(screen(&mut app, 100, 32).contains("API secret"));
+}
+
+#[test]
+fn unavailable_browser_falls_back_to_password() {
+    let mut app = App::new(Config::default(), None, None);
+    app.login.as_mut().unwrap().busy = true;
+    let _ = app.on_message(Msg::BrowserUnavailable("Unknown or revoked client".into()));
+    let form = app.login.as_ref().unwrap();
+    assert_eq!(form.method, crate::state::LoginMethod::Password);
+    assert!(!form.busy);
+    let text = screen(&mut app, 100, 34);
+    assert!(text.contains("Unknown or revoked client"), "{text}");
+    assert!(text.contains("Email"));
+
+    // The server asking for an SMS code reveals the code field.
+    app.login.as_mut().unwrap().busy = true;
+    let _ = app.on_message(Msg::PasswordLogin(Ok(crate::msg::PasswordStep::TwoFactor(
+        "tok".into(),
+    ))));
+    assert!(screen(&mut app, 100, 34).contains("SMS code"));
 }
 
 #[test]

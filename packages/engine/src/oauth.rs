@@ -106,6 +106,20 @@ pub async fn begin_browser_login(profile: &Profile, loopback: bool) -> Result<Pe
         &profile.host,
         DEFAULT_SCOPES,
     );
+    // Fail fast if the server would only show the user an error page.
+    if let Err(e) = request.preflight(&transport).await {
+        if e.is_client_rejected() {
+            let detail = match &e {
+                sendsafely::oauth::OAuthError::Server {
+                    description: Some(d),
+                    ..
+                } => d.clone(),
+                other => other.to_string(),
+            };
+            return Err(EngineError::BrowserSignInUnavailable(detail));
+        }
+        log::warn!("OAuth preflight inconclusive ({e}); continuing in the browser");
+    }
     Ok(PendingBrowserLogin {
         request,
         listener,

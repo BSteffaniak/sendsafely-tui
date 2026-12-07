@@ -136,45 +136,75 @@ async fn login(mut ctx: Ctx, args: LoginArgs) -> Result<()> {
     ctx.out.heading(&format!("Signing in to {}", profile.host));
     let store = store_for(profile.secret_store)?;
 
-    let email = match method {
-        LoginMethod::Browser => {
-            let login = browser_login(&ctx, &profile, args.no_browser).await?;
-            let email = login.user.email.clone();
-            save_browser_login(&mut ctx.config, &name, profile, store.as_ref(), &login)?;
-            ctx.out.kv("method", "OAuth (browser)");
-            email
+    let mut method = method;
+    if method == LoginMethod::Browser {
+        match browser_login(&ctx, &profile, args.no_browser).await {
+            Ok(login) => {
+                let email = login.user.email.clone();
+                save_browser_login(&mut ctx.config, &name, profile, store.as_ref(), &login)?;
+                ctx.out.kv("method", "OAuth (browser)");
+                return finish_login(ctx, name, &email, store).await;
+            }
+            Err(e) => match e.downcast_ref::<EngineError>() {
+                Some(EngineError::BrowserSignInUnavailable(why)) => {
+                    eprintln!(
+                        "  {} Browser sign-in isn't enabled for ssafe yet (SendSafely: \"{why}\").",
+                        ctx.out.warn("!")
+                    );
+                    if !std::io::stdin().is_terminal() {
+                        bail!("use --method password or --method api-key");
+                    }
+                    let choice = prompt(
+                        "  Sign in with [p] your password (recommended)  [k] an API key  [q] quit: ",
+                        false,
+                    )?;
+                    method = match choice.to_ascii_lowercase().as_str() {
+                        "k" => LoginMethod::ApiKey,
+                        "q" => bail!("cancelled"),
+                        _ => LoginMethod::Password,
+                    };
+                }
+                _ => return Err(e),
+            },
         }
-        LoginMethod::ApiKey | LoginMethod::Password => {
-            let (api_key, api_secret) = if method == LoginMethod::Password {
-                password_credentials(&profile.host, args.email.as_deref()).await?
-            } else {
-                let key = match std::env::var("SENDSAFELY_API_KEY") {
-                    Ok(k) if !k.is_empty() => k,
-                    _ => prompt("  API key: ", false)?,
-                };
-                let secret = match std::env::var("SENDSAFELY_API_SECRET") {
-                    Ok(s) if !s.is_empty() => s,
-                    _ => prompt("  API secret: ", true)?,
-                };
-                (key, Secret::new(secret))
-            };
-            let user = login_with_api_key(&profile, &api_key, api_secret.expose())
-                .await
-                .context("credentials were rejected")?;
-            profile.email = Some(user.email.clone());
-            save_login(
-                &mut ctx.config,
-                &name,
-                profile,
-                store.as_ref(),
-                &api_key,
-                &api_secret,
-            )?;
-            ctx.out.kv("method", "API key");
-            user.email
-        }
+    }
+
+    let (api_key, api_secret) = if method == LoginMethod::Password {
+        password_credentials(&profile.host, args.email.as_deref()).await?
+    } else {
+        let key = match std::env::var("SENDSAFELY_API_KEY") {
+            Ok(k) if !k.is_empty() => k,
+            _ => prompt("  API key: ", false)?,
+        };
+        let secret = match std::env::var("SENDSAFELY_API_SECRET") {
+            Ok(s) if !s.is_empty() => s,
+            _ => prompt("  API secret: ", true)?,
+        };
+        (key, Secret::new(secret))
     };
-    ctx.out.kv("account", &email);
+    let user = login_with_api_key(&profile, &api_key, api_secret.expose())
+        .await
+        .context("credentials were rejected")?;
+    profile.email = Some(user.email.clone());
+    save_login(
+        &mut ctx.config,
+        &name,
+        profile,
+        store.as_ref(),
+        &api_key,
+        &api_secret,
+    )?;
+    ctx.out.kv("method", "API key");
+    finish_login(ctx, name, &user.email, store).await
+}
+
+async fn finish_login(
+    mut ctx: Ctx,
+    name: String,
+    email: &str,
+    store: Arc<dyn SecretStore>,
+) -> Result<()> {
+    ctx.out.kv("account", email);
     ctx.out.kv("profile", &name);
     ctx.out.kv("secrets", store.label());
 

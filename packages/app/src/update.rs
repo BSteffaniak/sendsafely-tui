@@ -158,6 +158,18 @@ impl App {
             Msg::BrowserLoginStarted(result) => self.browser_started(result),
             Msg::BrowserLoggedIn(result) => self.browser_logged_in(result),
             Msg::Unlock(result) => self.unlock_result(result),
+            Msg::BrowserUnavailable(why) => {
+                if let Some(form) = self.login.as_mut() {
+                    form.busy = false;
+                    form.method = LoginMethod::Password;
+                    form.focus = LoginField::Email;
+                    form.error = Some(format!(
+                        "Browser sign-in isn't enabled for ssafe yet (SendSafely: \"{why}\"). Use your password instead — ssafe creates an API key for you."
+                    ));
+                }
+                Update::redraw()
+            }
+            Msg::PasswordLogin(result) => self.password_login(result),
             Msg::DeviceRegistered(result) => {
                 self.registering_device = false;
                 match result {
@@ -1062,7 +1074,7 @@ impl App {
             return Update::redraw();
         }
         form.error = None;
-        let fields = LoginField::for_method(form.method);
+        let fields = LoginField::for_method(form.method, form.two_factor_token.is_some());
         let index = fields.iter().position(|f| *f == form.focus).unwrap_or(0);
         let last = index + 1 == fields.len();
         match key.key {
@@ -1072,11 +1084,9 @@ impl App {
             KeyCode::Tab | KeyCode::Up => {
                 form.focus = fields[(index + fields.len() - 1) % fields.len()];
             }
-            KeyCode::Left | KeyCode::Right | KeyCode::Space if form.focus == LoginField::Method => {
-                form.method = match form.method {
-                    LoginMethod::Browser => LoginMethod::ApiKey,
-                    LoginMethod::ApiKey => LoginMethod::Browser,
-                };
+            KeyCode::Left if form.focus == LoginField::Method => form.method = form.method.prev(),
+            KeyCode::Right | KeyCode::Space if form.focus == LoginField::Method => {
+                form.method = form.method.next();
             }
             KeyCode::Left | KeyCode::Right | KeyCode::Space if form.focus == LoginField::Store => {
                 let i = SecretBackend::ALL
@@ -1086,7 +1096,7 @@ impl App {
                 let n = SecretBackend::ALL.len() - 1; // Env is read-only; cycle keychain/vault
                 form.store = SecretBackend::ALL[(i + 1) % n];
             }
-            KeyCode::Enter if form.method == LoginMethod::ApiKey && !last => {
+            KeyCode::Enter if form.method != LoginMethod::Browser && !last => {
                 form.focus = fields[index + 1];
             }
             KeyCode::Enter => {
@@ -1104,6 +1114,24 @@ impl App {
                 if form.method == LoginMethod::Browser {
                     form.busy = true;
                     return Update::redraw().with_command(tasks::begin_browser(name, profile));
+                }
+                if form.method == LoginMethod::Password {
+                    let email = form.email.value().trim().to_owned();
+                    if email.is_empty() || form.password.is_empty() {
+                        form.error = Some("Email and password are required".into());
+                        return Update::redraw();
+                    }
+                    let two_factor = form
+                        .two_factor_token
+                        .clone()
+                        .map(|t| (t, form.code.value().trim().to_owned()));
+                    form.busy = true;
+                    return Update::redraw().with_command(tasks::login_password(
+                        profile.host,
+                        email,
+                        Secret::new(form.password.value()),
+                        two_factor,
+                    ));
                 }
                 let key_text = form.api_key.value().trim().to_owned();
                 let secret = form.api_secret.value().trim().to_owned();
@@ -1126,6 +1154,42 @@ impl App {
             }
         }
         Update::redraw()
+    }
+
+    fn password_login(&mut self, result: Result<crate::msg::PasswordStep, String>) -> Update<Msg> {
+        let Some(form) = self.login.as_mut().filter(|f| f.busy) else {
+            return Update::none();
+        };
+        match result {
+            Ok(crate::msg::PasswordStep::TwoFactor(token)) => {
+                form.busy = false;
+                form.two_factor_token = Some(token);
+                form.focus = LoginField::Code;
+                form.error = Some("We texted you a code — enter it to finish".into());
+                Update::redraw()
+            }
+            Ok(crate::msg::PasswordStep::Credentials {
+                api_key,
+                api_secret,
+            }) => {
+                // Same verify-and-save path as a pasted API key.
+                let name = Some(form.profile.value().trim())
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or("default")
+                    .to_owned();
+                let mut profile = Profile::new(form.host.value().trim().trim_end_matches('/'));
+                profile.secret_store = form.store;
+                form.password.clear();
+                form.code.clear();
+                form.two_factor_token = None;
+                Update::redraw().with_command(tasks::login(name, profile, api_key, api_secret))
+            }
+            Err(e) => {
+                form.busy = false;
+                form.error = Some(e);
+                Update::redraw()
+            }
+        }
     }
 
     fn browser_started(
@@ -1339,6 +1403,9 @@ const fn focused_login_field(form: &mut crate::state::LoginForm) -> Option<&mut 
         LoginField::ApiKey => Some(&mut form.api_key),
         LoginField::ApiSecret => Some(&mut form.api_secret),
         LoginField::Profile => Some(&mut form.profile),
+        LoginField::Email => Some(&mut form.email),
+        LoginField::Password => Some(&mut form.password),
+        LoginField::Code => Some(&mut form.code),
         LoginField::Store | LoginField::Method => None,
     }
 }

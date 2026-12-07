@@ -60,7 +60,7 @@ fn respond(stream: &mut TcpStream, status: &str, extra: &str, body: &str) {
 }
 
 /// Starts the fake server; returns its base URL and a log of requests.
-fn fake_sendsafely() -> (String, Arc<Mutex<Vec<String>>>) {
+fn fake_sendsafely(reject_client: bool) -> (String, Arc<Mutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
     let log = Arc::new(Mutex::new(Vec::new()));
@@ -88,6 +88,19 @@ fn fake_sendsafely() -> (String, Arc<Mutex<Vec<String>>>) {
                         r#"{{"issuer":"{b}","authorization_endpoint":"{b}/oauth/authorize","token_endpoint":"{b}/oauth/token","revocation_endpoint":"{b}/oauth/revoke","code_challenge_methods_supported":["S256"],"grant_types_supported":["authorization_code","refresh_token"],"authorization_response_iss_parameter_supported":true,"client_id_metadata_document_supported":true}}"#
                     ),
                 ),
+                ("GET", "/oauth/authorize") if reject_client => respond(
+                    &mut stream,
+                    "400 Bad Request",
+                    "",
+                    r#"{"error":"invalid_client","error_description":"Unknown or revoked client"}"#,
+                ),
+                ("GET", "/oauth/authorize") => respond(
+                    &mut stream,
+                    "302 Found",
+                    &format!("Location: {b}/login\r\n"),
+                    "",
+                ),
+                ("GET", "/login") => respond(&mut stream, "200 OK", "", "<html>sign in</html>"),
                 ("POST", "/oauth/token") => {
                     assert!(
                         req.body.contains("grant_type=authorization_code"),
@@ -131,7 +144,7 @@ fn fake_sendsafely() -> (String, Arc<Mutex<Vec<String>>>) {
 
 #[test]
 fn browser_sign_in_end_to_end() {
-    let (base, log) = fake_sendsafely();
+    let (base, log) = fake_sendsafely(false);
     let runtime = switchy_async::Builder::new().build().unwrap();
     runtime.block_on(async {
         let mut profile = Profile::new(&base);
@@ -190,5 +203,26 @@ fn browser_sign_in_end_to_end() {
     assert!(
         log.iter().any(|l| l == "PUT /api/v2.0/public-key/"),
         "device registration attempted: {log:?}"
+    );
+}
+
+#[test]
+fn rejected_client_fails_fast_before_the_browser() {
+    let (base, log) = fake_sendsafely(true);
+    let runtime = switchy_async::Builder::new().build().unwrap();
+    let err = runtime.block_on(async {
+        let mut profile = Profile::new(&base);
+        profile.oauth_issuer = Some(base.clone());
+        begin_browser_login(&profile, true).await.unwrap_err()
+    });
+    assert!(
+        matches!(&err, EngineError::BrowserSignInUnavailable(why) if why == "Unknown or revoked client"),
+        "{err:?}"
+    );
+    assert!(
+        log.lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.starts_with("GET /oauth/authorize?"))
     );
 }
