@@ -42,6 +42,7 @@ unknown-registry = "deny"
 # consumed from crates.io.
 allow-git = [
     "https://github.com/BSteffaniak/bmux",
+    "https://github.com/BSteffaniak/sendsafely-rs",
     "https://github.com/BSteffaniak/sshenv",
     "https://github.com/MoosicBox/MoosicBox",
 ]

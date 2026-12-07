@@ -14,7 +14,7 @@ direnv shell).
 
 ## Upstream Crates (REQUIRED)
 
-- `sendsafely` comes from the sibling checkout `../sendsafely-rs` (path dependency until that repo is pushed; then git master).
+- `sendsafely` follows sendsafely-rs git `master` (Cargo.lock pins the revision). To co-develop, temporarily add a `[patch."https://github.com/BSteffaniak/sendsafely-rs"]` entry pointing at `../sendsafely-rs/packages/sendsafely`, and never commit it.
 - `bmux_*`, `switchy_*`, and `sshenv_vault` follow their git `master` branches (Cargo.lock pins revisions).
 - Generic improvements belong upstream (SDK features in sendsafely-rs, TUI primitives in bmux), not as local workarounds.
 - NEVER commit, stash, or reset in upstream repositories; leave edits uncommitted for the maintainer.

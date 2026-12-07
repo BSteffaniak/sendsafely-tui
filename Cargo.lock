@@ -3555,6 +3555,7 @@ checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
 [[package]]
 name = "sendsafely"
 version = "0.1.0"
+source = "git+https://github.com/BSteffaniak/sendsafely-rs?branch=master#c00b97a8b282ec74f9279e737ad52081a262fecc"
 dependencies = [
  "sendsafely_client",
  "sendsafely_crypto",
@@ -3567,6 +3568,7 @@ dependencies = [
 [[package]]
 name = "sendsafely_client"
 version = "0.1.0"
+source = "git+https://github.com/BSteffaniak/sendsafely-rs?branch=master#c00b97a8b282ec74f9279e737ad52081a262fecc"
 dependencies = [
  "futures-util",
  "log",
@@ -3584,6 +3586,7 @@ dependencies = [
 [[package]]
 name = "sendsafely_crypto"
 version = "0.1.0"
+source = "git+https://github.com/BSteffaniak/sendsafely-rs?branch=master#c00b97a8b282ec74f9279e737ad52081a262fecc"
 dependencies = [
  "base64 0.22.1",
  "hex",
@@ -3602,6 +3605,7 @@ dependencies = [
 [[package]]
 name = "sendsafely_models"
 version = "0.1.0"
+source = "git+https://github.com/BSteffaniak/sendsafely-rs?branch=master#c00b97a8b282ec74f9279e737ad52081a262fecc"
 dependencies = [
  "serde",
  "serde_json",
@@ -3611,6 +3615,7 @@ dependencies = [
 [[package]]
 name = "sendsafely_oauth"
 version = "0.1.0"
+source = "git+https://github.com/BSteffaniak/sendsafely-rs?branch=master#c00b97a8b282ec74f9279e737ad52081a262fecc"
 dependencies = [
  "base64 0.22.1",
  "rand",
@@ -3628,6 +3633,7 @@ dependencies = [
 [[package]]
 name = "sendsafely_protocol"
 version = "0.1.0"
+source = "git+https://github.com/BSteffaniak/sendsafely-rs?branch=master#c00b97a8b282ec74f9279e737ad52081a262fecc"
 dependencies = [
  "percent-encoding",
  "sendsafely_crypto",
@@ -3642,6 +3648,7 @@ dependencies = [
 [[package]]
 name = "sendsafely_transport"
 version = "0.1.0"
+source = "git+https://github.com/BSteffaniak/sendsafely-rs?branch=master#c00b97a8b282ec74f9279e737ad52081a262fecc"
 dependencies = [
  "sendsafely_protocol",
  "switchy_async",

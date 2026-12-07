@@ -20,8 +20,8 @@ sendsafely_tui_engine        = { version = "0.1.0", default-features = false, pa
 sendsafely_tui_secrets       = { version = "0.1.0", default-features = false, path = "packages/secrets" }
 sendsafely_tui_theme         = { version = "0.1.0", default-features = false, path = "packages/theme" }
 
-# SendSafely SDK (local sibling checkout until sendsafely-rs is pushed; then git master)
-sendsafely = { version = "0.1.0", default-features = false, path = "../sendsafely-rs/packages/sendsafely" }
+# SendSafely SDK (git master until published to crates.io; Cargo.lock pins the revision)
+sendsafely = { git = "https://github.com/BSteffaniak/sendsafely-rs", branch = "master", default-features = false }
 
 # Upstream (git master until consumed from crates.io; Cargo.lock pins revisions)
 bmux_clipboard      = { git = "https://github.com/BSteffaniak/bmux", branch = "master", default-features = false }
