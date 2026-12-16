@@ -55,11 +55,10 @@ Every crate root starts with:
 
 1. `cargo clippy --workspace --all-targets -- -D warnings`
 2. `cargo nextest run --no-fail-fast`
-3. `cargo fmt --all -- --check`
-4. `taplo fmt --check`
-5. `cargo machete --with-metadata`
-6. `bash scripts/check-workspace-dependencies.sh`
-7. `cargo deny check`
+3. `clippier fmt`
+4. `cargo machete --with-metadata`
+5. `bash scripts/check-workspace-dependencies.sh`
+6. `cargo deny check`
 
 Report as `command - PASS/FAIL`. For UI changes, also run the `preview`
 test and look at the frames.
